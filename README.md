@@ -88,7 +88,7 @@ npm run dev
 | Variable | Needed | What for |
 |---|---|---|
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes | Sign-in |
-| `DATABASE_URL` | yes | The `traceeval_app` role, through the transaction pooler |
+| `DATABASE_URL` | yes | The `traceeval_app` role, through the transaction pooler. Its host differs per project (`aws-0-…` or `aws-1-…`): copy it from "Connect" in Supabase |
 | `DEMO_PASSWORD` | for the demo | The shared demo account |
 | `GEMINI_API_KEY` | from phase 2 on | Running the agents |
 | `APP_URL`, `NEXT_PUBLIC_GOOGLE_LOGIN` | no | A domain of your own, Google sign-in |
