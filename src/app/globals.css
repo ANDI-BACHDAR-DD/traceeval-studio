@@ -1,0 +1,47 @@
+@import "tailwindcss";
+@import "@fontsource/b612/latin-400.css";
+@import "@fontsource/b612/latin-700.css";
+@import "@fontsource/b612-mono/latin-400.css";
+
+@theme {
+  /* B612 was drawn for the screens in airliner cockpits: figures and similar letters stay apart at a glance. */
+  --font-sans: "B612", system-ui, sans-serif;
+  --font-mono: "B612 Mono", ui-monospace, monospace;
+  --color-ink: #17212b;
+  --color-muted: #55626f;
+  --color-line: #d3dae1;
+  --color-ground: #edf1f4;
+  --color-paper: #ffffff;
+  /* Flight recorders are painted international orange. */
+  --color-brand: #bd3806;
+  --color-brand-dark: #932a02;
+  /* A model that thinks, and a tool that runs. */
+  --color-model: #2b5fd9;
+  --color-tool: #00866f;
+  /* The yellow of a runway holding line. Only for calls that wait, or waited, for a person. */
+  --color-hold: #ffc20e;
+  --color-hold-soft: #fff3cc;
+  --color-ok: #0a6643;
+  --color-ok-soft: #dff1e8;
+  --color-danger: #ab1230;
+  --color-danger-soft: #fbe6e9;
+}
+
+@layer base {
+  * { border-color: var(--color-line); }
+  html { color-scheme: only light; scroll-behavior: smooth; scroll-padding-top: 1.5rem; }
+  body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); line-height: 1.55; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { text-wrap: balance; line-height: 1.2; }
+  p, li, dd { text-wrap: pretty; }
+  table, .num { font-variant-numeric: tabular-nums; }
+  button:not(:disabled), summary, select { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--color-model); outline-offset: 2px; }
+}
+
+@keyframes run-in { from { transform: scaleX(0); } }
+@utility run-in { transform-origin: left; animation: run-in 0.5s ease-out backwards; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, ::before, ::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
+}
