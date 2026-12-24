@@ -1,6 +1,9 @@
 import type { traceSpans } from "../db/schema";
 import { inOrder } from "../mcp/tools";
-import type { AgentRole, PendingToolCall, RunStatus, SpanStatus, SpanType } from "./types";
+import type { OrchestrationMode } from "../agents/config";
+import type { RiskLevel } from "../mcp/tools";
+import type { TraceStep } from "./layout";
+import type { AgentRole, ForkEdit, PendingToolCall, RunStatus, SpanStatus, SpanType } from "./types";
 
 type Json = Record<string, unknown>;
 /** A step as the browser gets it: plain JSON, and the size of the checkpoint in place of the whole conversation. */
@@ -11,12 +14,21 @@ export type StepView = {
 /** The part of a run that changes while it works. */
 export type RunState = { status: RunStatus; steps: number; tokens: number; costUsd: number; durationMs: number; pending: PendingToolCall | null; finalOutput: string | null; stopReason: string | null };
 export type RunView = RunState & {
-  id: string; goal: string; workflowId: string; workflow: string; isSample: boolean; parentRunId: string | null; createdAt: string; promptVersion: string; maxSteps: number;
+  id: string; goal: string; workflowId: string; workflow: string; isSample: boolean; createdAt: string; promptVersion: string;
+  /** Where this run branched off, if it did. */
+  parentRunId: string | null; forkedFromStep: number | null; forkEdits: ForkEdit[];
+  config: { mode: OrchestrationMode; executorPrompt: string; verifierPrompt: string; modelId: string; maxSteps: number };
+  /** The tools this run may use. A tool that has been disconnected since has no risk level any more. */
+  tools: { name: string; risk: RiskLevel | null }[];
+  /** The run this one came from, its other branches, and the branches of this one. Empty for a run on its own. */
+  family: Relative[];
   /** What the held tool accepts, for the form that changes its arguments. */
   pendingSchema: Json | null;
   /** Someone is working on it right now, maybe for another tab. */
   busy: boolean; trace: StepView[]; changes: { id: number; text: string; stepIndex: number | null }[];
 };
+
+export type Relative = { id: string; status: RunStatus; isSample: boolean; parentRunId: string | null; forkedFromStep: number | null; forkEdits: ForkEdit[]; outcome: string | null; steps: number; costUsd: number; durationMs: number; trace: TraceStep[] };
 
 type Row = Omit<typeof traceSpans.$inferInsert, "messagesCheckpoint"> & { messagesCheckpoint?: unknown[]; checkpoint?: number };
 export const toStep = (s: Row): StepView => ({

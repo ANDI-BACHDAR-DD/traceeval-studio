@@ -10,10 +10,11 @@ A studio for teams of AI agents. Every step they take is recorded, and a refund,
 - Under "Playground", start a run of your own. The steps appear as they are saved. Close the tab in the middle: the run goes on without you.
 - Under "Tools", call a tool yourself and read the JSON-RPC messages, or connect a public MCP server.
 - Open "Customer C-117 says the casserole from ORD-871…". Follow it step by step, then look at "What it changed" and find the same order under "Tools".
-- Open the run that ended with "Loop stopped". The same search three times in a row, and the third one was not run.
+- Open the run that ended with "Loop stopped". Follow the link to the step before the repeated calls, add "If a search finds nothing, change the words" to the instructions, and start a branch: same run, same shop, another end.
+- In any run, switch the flamegraph from time to tokens. Every turn reads the whole conversation again, and it shows.
 - Under "Evaluations", see why version 2 of a prompt is better on average and still broke something.
 
-**Status:** phase 2 of 4. Teams can be run, changed and copied, calls can be approved, and tools can be tried. Forking a run from an older step comes in phase 3, running the evaluations in phase 4.
+**Status:** phase 3 of 4. Teams can be run, changed and copied, calls can be approved, tools can be tried, and a run can be taken up again from any step. Running the evaluations comes in phase 4.
 
 What you start yourself is answered by a real model. The runs marked "Sample" and the scores in the demo are not. What the agents say was written by hand; the tool calls were really carried out in the sandbox, and tokens, costs and checkpoints follow from the conversation. The evaluation scores are not measurements of a model.
 
@@ -38,7 +39,9 @@ flowchart LR
   T <--> S[(Sandbox:<br/>orders, issues, pull requests, messages)]
   T <-->|https, public addresses only| O[Other MCP servers]
   Engine -->|one row per step| C[(trace_spans,<br/>append only)]
-  C --> F[Timeline and forking, phase 3]
+  C --> F[Flamegraph, graph,<br/>checkpoints]
+  F -->|branch from a step| B[(New run: copied steps,<br/>shop taken back in time)]
+  B --> Engine
   C --> E[Judge and red team, phase 4]
 ```
 
@@ -62,9 +65,23 @@ The decision to stop is not made by a model. Each tool has a risk level, stored 
 
 **Tools of other servers.** The app speaks MCP over streamable HTTP and SSE, to public https addresses only. The address is checked when the socket connects, so a name that changes its mind after the check does not help, and redirects are refused. New tools start as high risk, because what a server says about its own tools is only a claim. An outside call that was sent and never answered is reported as unknown and not repeated: a second payment is worse than an open question.
 
+## Going back in time
+
+A branch is a new run that shares the first steps with an old one. `POST /api/traces/[runId]/fork` takes the step to go on after, and what should be different: the instructions, the model, the step limit, the plan, or what a tool returned.
+
+**The shop goes back as well.** Without that, a branch from before a refund would start in a shop where the refund had already happened. Triggers wrote down every change with the row before it, so the copy of the shop is taken back change by change: for each row, the oldest change that has to go tells what to put there. The first run and its shop are not touched.
+
+**The date stays.** A branch started next month still thinks it is the day of the first run. Otherwise "delivered 6 days ago" would have turned into "too late for a refund", and the comparison would be about the calendar.
+
+**An approval is not inherited.** A yes was given for one call in one run. A branch from a high-risk call is held again, and a branch from the hold itself asks the same question again.
+
+**One rule, two places.** `forkPoint()` in `src/lib/trace/fork.ts` says after which steps a branch makes sense. The page uses it to explain why a step cannot be used and which one can, and the server uses it to refuse. A test compares it with what the engine would do, for every step of every sample.
+
+**What a step cost.** The flamegraph has three levels: the run, the agent at work, the single steps. Its width is time, tokens or money. The time a person took is cut out and drawn as a holding line, because four minutes of waiting would leave no room for seven seconds of work.
+
 ## What it stands on
 
-**A trace nobody can rewrite.** `trace_spans` takes inserts only. A trigger refuses every update, also from the server's own role, and a step goes only when its whole run is deleted. Each row stores the conversation up to that point, which is what forking will start from. The prompts are stored with the run, because a workflow changes later.
+**A trace nobody can rewrite.** `trace_spans` takes inserts only. A trigger refuses every update, also from the server's own role, and a step goes only when its whole run is deleted. Each row stores the conversation up to that point, which is what a branch starts from. The prompts are stored with the run, because a workflow changes later.
 
 **Tools that really do something.** The three built-in MCP servers work on a small shop in PostgreSQL. A refund locks the order, counts in cents, and is refused when it is more than what is left. A check constraint says the same thing, so a wrong approval still cannot pay out $5,000. Triggers write down what each call changed, with its run and step.
 
@@ -94,6 +111,8 @@ The decision to stop is not made by a model. Each tool has a risk level, stored 
 | Supabase Realtime for live steps | The response of the request that does the work | Realtime would need the browser roles to read these tables, and they can read nothing. Another tab asks every two seconds |
 | Rejecting without a word | A reason is needed | Without one the agent can only guess, and often asks again |
 | External MCP servers | Without a sign-in | No token of somebody else's service is ever stored here |
+| Branch from any step | From any step after which something can still happen | After a given approval, a stopped loop or the end there is nothing to do again. The page says which step to use instead |
+| Recharts for the flamegraph | HTML and a layout function | A flamegraph is rectangles with text. This way every bar is a button, for the keyboard too |
 | One sandbox table | Orders, customers, issues, pull requests, messages | The other two servers need something to work on |
 
 ## Run it yourself
@@ -128,6 +147,8 @@ npm test
 The tests build a throwaway database from the real migrations, so the policies they check are the ones in production. They cover who can see and change what, that no step can be rewritten, that no high-risk tool in a sample ran without a yes, each tool with its refusals, two refunds arriving at once, and the scoring.
 
 The engine is tested through the real AI SDK with a pretend model that follows a script: approving, changing and rejecting a call, three answers at once, loops, the step limit, a worker that dies in the middle, a busy model, and calls that must not be repeated. The MCP client talks to a real server on the same machine, over both transports.
+
+Branches are tested against the database: the shop after each step of a run with two refunds of one order, a branch of a branch, a sample whose shop was used by later runs, and that the original is never touched.
 
 ## Author
 

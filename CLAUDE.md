@@ -109,7 +109,7 @@ Module D: Versioned Production Webhook API
 ---
 
 # Decisions taken during the build (see README, "Different from the spec")
-- No `SUPABASE_SERVICE_ROLE_KEY`: the server connects as `traceeval_app` and switches to `traceeval_member` for signed-in users (`asUser`), so row-level security applies to every query. `asServer` is only for sign-in, the demo and opening a sandbox.
+- No `SUPABASE_SERVICE_ROLE_KEY`: the server connects as `traceeval_app` and switches to `traceeval_member` for signed-in users (`asUser`), so row-level security applies to every query. `asServer` is only for sign-in, the demo, opening a sandbox and copying a run.
 - TraceEval shares one Supabase project with other apps and lives only in the schemas `traceeval` and `traceeval_private`. Never touch the others.
 - Models are `gemini-3.5-flash-lite` (default) and `gemini-3.6-flash`: Google no longer offers the 2.5 models to new keys. Prices are in `src/lib/agents/models.ts`, with the day each one starts.
 - Two orchestration modes, `PLANNER_EXECUTOR_VERIFIER` and `SINGLE_REACT`. `SEQUENTIAL_SUPERVISOR` in F-02 is the first one under another name.
@@ -119,7 +119,7 @@ Module D: Versioned Production Webhook API
 - A hold is two rows: SUSPENDED when the run stops, then SUCCESS or REJECTED with the decision. Rows are never updated, not even by the server.
 - `config_snapshot` keeps the prompts a run was made with. Read prompts of a run from there, never from its workflow.
 - Working time (`total_duration_ms`) leaves out the time spent waiting for a person.
-- Every run works in a sandbox (`sandboxes`). Demo visitors read the sample sandbox and cannot change it; a run they start gets a sandbox of its own. `sandbox_changes` is written by triggers from `app.run_id` and `app.step_index`, which `executeTool()` sets. Forking (phase 3) uses it to undo what came later.
+- Every run works in a sandbox (`sandboxes`). Demo visitors read the sample sandbox and cannot change it; a run they start gets a sandbox of its own. `sandbox_changes` is written by triggers from `app.run_id` and `app.step_index`, which `executeTool()` sets. Branches use it to undo what came later.
 - Tools: `src/lib/mcp/tools.ts` defines them, `execute.ts` runs them. `executeTool()` does not ask for approval, its caller does. A refusal is a result for the agent, not an exception. After changing a definition, write a new migration: `test/demo.test.ts` compares code and database.
 - An outside tool may not have the name of a built-in one (policy on `mcp_tools`), and its address has to be https.
 - Demo visitors share one account. What they make carries `session_key`, and row-level security shows it to that login only. `is_sample` rows cannot be changed by a member.
@@ -132,9 +132,16 @@ Module D: Versioned Production Webhook API
 - `drive()` works as the person (`asUser`). It gets its model through `ModelSource`, so tests pass `actor([...])` from `test/support/model.ts`. Tests never call Gemini.
 - The risk of a tool is read from the database before every call. A HIGH call with arguments that cannot work is refused without a hold.
 - A run is always executed by a request. There is no background process: a page that finds a RUNNING run without a lease calls `/continue`.
-- Answering a sample makes the visitor's own copy (`ownCopy`), because samples are read-only.
+- Answering a sample goes on in a branch of the visitor's own, because samples are read-only.
 - `Message` may only get new optional fields: old runs are read forever. Signatures of a provider belong to the model that made them.
 - Users' addresses are fetched only through `safeFetch()` in `src/lib/mcp/safe-fetch.ts`. Never use plain `fetch` for them.
 - `/dashboard/mcp` works in the person's workbench (`is_workbench`), never in the shop of a run.
 - Client components get `RunView` and `StepView` (plain JSON). They must not import `src/lib/mcp/tools.ts` or `workspace.ts` except for types.
 - Limits for the demo are in `src/lib/agents/limits.ts`.
+- Branches (phase 3): `forkRun()` in `src/lib/agents/fork.ts` is the only way to copy a run, also when a visitor answers a sample. It locks the run, copies steps, shop and history, and takes the shop back with `rewindSandbox()`. It runs as the server after checking that the person may read the run.
+- `forkPoint()` in `src/lib/trace/fork.ts` decides where a branch can start, for the page and the server. Change it together with `nextMove()`; `test/fork.test.ts` compares them.
+- An approval is never carried into a branch. `config_snapshot.asOf` keeps the date of the first run, and the engine tells models that date.
+- A new kind of sandbox change needs its own case in `rewindSandbox()`, `copySandbox()` and `describeChange()`.
+- `src/lib/trace/flame.ts` and `graph.ts` are pure layouts with tests; `src/components/trace` and `src/components/graph` draw them. The graph library is loaded only in the browser, through `src/components/graph/index.tsx`.
+- React Flow turns clicks off on boxes that cannot be dragged: buttons inside a node need `pointer-events-auto`.
+- Totals of a branch include its copied steps, so that totals stay the sum of the steps. The page says so.

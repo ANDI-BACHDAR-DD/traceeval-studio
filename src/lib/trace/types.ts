@@ -4,6 +4,9 @@ export type AgentRole = "PLANNER" | "EXECUTOR" | "VERIFIER" | "MCP_TOOL" | "HUMA
 export type SpanType = "REASONING" | "TOOL_CALL" | "HITL_INTERRUPT" | "FINAL_ANSWER";
 export type SpanStatus = "SUCCESS" | "SUSPENDED" | "REJECTED" | "ERROR";
 
+/** What can be different in a branch: the instructions, the model, the limit, or what the step itself returned. */
+export type ForkEdit = "executorPrompt" | "verifierPrompt" | "modelId" | "maxSteps" | "output";
+
 type Json = Record<string, unknown>;
 export type ToolCall = { id: string; name: string; args: Json };
 export type Decision = "APPROVE" | "EDIT_ARGS" | "REJECT";

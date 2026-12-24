@@ -6,13 +6,14 @@ import { AppError } from "../errors";
 import { log } from "../log";
 import { executeTool, type ToolResult } from "../mcp/execute";
 import { isToolName, TOOLS } from "../mcp/tools";
-import { copySandbox, openSandbox } from "../sandbox/open";
+import { openSandbox } from "../sandbox/open";
 import type { Decision, Message, PendingToolCall, RunStatus, ToolCall, TriggerSource } from "../trace/types";
 import { toStep, type RunState, type StepView } from "../trace/view";
 import { cleanText } from "../utils";
 import { isId, listTools } from "../workspace";
 import { askExecutor, askPlanner, askVerifier, type ModelSource, type OfferedTool } from "./ask";
 import type { WorkflowConfig } from "./config";
+import { forkRun } from "./fork";
 import { callHash, LOOP_AT, nextMove } from "./machine";
 import { costUsd } from "./models";
 import { configOf } from "./samples";
@@ -47,22 +48,6 @@ export async function startRun(actor: Actor, { workflowId, goal, trigger = "PLAY
   return id;
 }
 
-/** A visitor's own copy of a prepared run that waits for an answer, with its steps and its shop. The sample stays as it is. */
-async function ownCopy(actor: Actor, runId: string): Promise<string> {
-  const [id, sandboxId] = [randomUUID(), randomUUID()];
-  await asServer(async (tx) => {
-    const [run] = await tx.select().from(agentRuns).where(and(eq(agentRuns.id, runId), eq(agentRuns.ownerId, idOf(actor)), eq(agentRuns.isSample, true)));
-    if (!run) throw new AppError(404, "NOT_FOUND", "This run does not exist any more.");
-    await copySandbox(tx, { from: run.sandboxId, to: sandboxId, ownerId: idOf(actor), sessionKey: sessionOf(actor) });
-    await tx.insert(agentRuns).values({ ...run, id, sandboxId, parentRunId: run.id, isSample: false, sessionKey: sessionOf(actor), createdAt: new Date() });
-    await tx.execute(sql`
-      insert into traceeval.trace_spans (run_id, step_index, parent_step, agent_role, span_type, tool_name, input_payload, output_payload, messages_checkpoint, status, model_id, duration_ms, tokens_in, tokens_out, cost_usd, created_at)
-      select ${id}::uuid, step_index, parent_step, agent_role, span_type, tool_name, input_payload, output_payload, messages_checkpoint, status, model_id, duration_ms, tokens_in, tokens_out, cost_usd, created_at
-      from traceeval.trace_spans where run_id = ${run.id}`);
-  });
-  return id;
-}
-
 // A person's answer --------------------------------------------------------------------------------------------
 
 export type Answer = { callId: string; decision: Decision; args?: Record<string, unknown> | undefined; feedback?: string | undefined };
@@ -70,7 +55,7 @@ export type Answer = { callId: string; decision: Decision; args?: Record<string,
 /**
  * Records what a person decided about a held call and sets the run going again. The answer names the call it is for, and
  * the run is locked: a double click, or a page opened before the last answer, cannot approve something else.
- * Returns the id of the run that goes on, which is a copy when the held run was a sample.
+ * Returns the id of the run that goes on, which is a branch when the held run was a sample.
  */
 export async function answerCall(actor: Actor, runId: string, answer: Answer): Promise<string> {
   const [run] = isId(runId) ? await asUser(actor, (tx) => tx.select({ isSample: agentRuns.isSample, pending: agentRuns.pendingToolCall }).from(agentRuns).where(eq(agentRuns.id, runId))) : [];
@@ -78,7 +63,8 @@ export async function answerCall(actor: Actor, runId: string, answer: Answer): P
   const gone = () => new AppError(409, "NOT_WAITING", "This call has already been answered.");
   if (!run.pending || run.pending.id !== answer.callId) throw gone();
   const args = answer.decision === "EDIT_ARGS" ? checkedArgs(run.pending.name, answer.args ?? {}) : undefined;
-  const id = run.isSample ? await ownCopy(actor, runId) : runId;
+  // A sample is read-only, so the visitor answers in a branch of their own. It starts at the hold.
+  const id = run.isSample ? await forkRun(actor, runId, { step: run.pending.step }) : runId;
 
   await asUser(actor, async (tx) => {
     const [row] = await tx.select().from(agentRuns).where(eq(agentRuns.id, id)).for("update");
@@ -183,7 +169,7 @@ export async function drive(actor: Actor, runId: string, options: Options): Prom
     const started = performance.now();
     const span = () => ({ agentRole, inputPayload: { messages: run.messages.length, tools }, durationMs: Math.round(performance.now() - started) });
     try {
-      const reply = await ask({ source, config, startedAt: run.createdAt, deadline: Date.now() + TURN_MS, onRetry: () => onEvent({ type: "doing", what: agentRole, retrying: true }) });
+      const reply = await ask({ source, config, startedAt: config.asOf ? new Date(config.asOf) : run.createdAt, deadline: Date.now() + TURN_MS, onRetry: () => onEvent({ type: "doing", what: agentRole, retrying: true }) });
       return { reply, span: span() };
     } catch (error) {
       if (!(error instanceof AppError)) throw error;

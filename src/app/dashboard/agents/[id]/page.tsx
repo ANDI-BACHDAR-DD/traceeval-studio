@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { copyTeamAction } from "../actions";
 import { RiskBadge, RISK_TEXT, SampleBadge } from "@/components/badges";
+import { AgentGraph } from "@/components/graph";
 import { RunList } from "@/components/run-list";
 import { MODE_TEXT } from "@/components/team-list";
 import { Button } from "@/components/ui/button";
@@ -46,7 +47,8 @@ export default async function TeamPage({ params }: PageProps<"/dashboard/agents/
 
       <section>
         <h2 className="text-2xl font-bold tracking-tight">{MODE_TEXT[team.orchestrationMode]}</h2>
-        <ol className="mt-5 space-y-4">
+        <div className="mt-5"><AgentGraph mode={team.orchestrationMode} tools={team.enabledTools.map((name) => ({ name, risk: tools.find((t) => t.toolName === name)?.riskLevel ?? null }))} /></div>
+        <ol className="mt-6 space-y-4">
           {agents.map((agent, i) => (
             <li key={agent.name} className="relative rounded border p-5 not-last:after:absolute not-last:after:top-full not-last:after:left-8 not-last:after:h-4 not-last:after:border-l-2 not-last:after:border-ink not-last:after:content-['']">
               <h3 className="text-xl font-bold">{agents.length > 1 && `${i + 1}. `}{agent.name}</h3>

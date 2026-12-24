@@ -93,7 +93,7 @@ export default function HomePage() {
             </div>
             <div className="max-w-2xl space-y-4">
               <p>I am a student in the Master of Information Technology program at Universitas Gadjah Mada and an AWS Certified Solutions Architect – Associate.</p>
-              <p>TraceEval Studio is my portfolio project about AI agents in production: how to stop them in time, how to see what they did, and how to measure whether a change made them better. It is built in four phases. Two are live: you can run a team, answer its high-risk calls, change its instructions and connect other tools. Going back to an earlier step and running the evaluations come next.</p>
+              <p>TraceEval Studio is my portfolio project about AI agents in production: how to stop them in time, how to see what they did, and how to measure whether a change made them better. It is built in four phases. Three are live: you can run a team, answer its high-risk calls, and go back to any step of a run to see where another answer or instruction would have led. Running the evaluations comes next.</p>
               <div className="flex flex-wrap gap-3 pt-1">
                 <Button asChild><a href={AUTHOR.portfolio} target="_blank" rel="me noopener noreferrer">See my portfolio</a></Button>
                 <Button asChild variant="outline"><a href={AUTHOR.linkedin} target="_blank" rel="me noopener noreferrer">LinkedIn</a></Button>

@@ -1,11 +1,9 @@
 import { createHash } from "node:crypto";
 import type { Message, ToolCall } from "../trace/types";
-import type { WorkflowConfig } from "./config";
+import { MAX_REVISIONS, type WorkflowConfig } from "./config";
 
 /** Three identical calls in a row are a loop: the first, and two repeats. */
 export const LOOP_AT = 3;
-/** How often the verifier may send an answer back. After that the executor and the verifier disagree, and a person should look. */
-export const MAX_REVISIONS = 2;
 
 export type Move =
   | { do: "PLAN" }

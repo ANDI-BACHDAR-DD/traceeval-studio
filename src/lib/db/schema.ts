@@ -1,7 +1,7 @@
 import { bigint, boolean, date, integer, jsonb, numeric, pgSchema, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import type { WorkflowConfig } from "../agents/config";
 import type { CaseResult, TestCase } from "../evals/types";
-import type { AgentRole, Message, PendingToolCall, RunStatus, SpanStatus, SpanType, TriggerSource } from "../trace/types";
+import type { AgentRole, ForkEdit, Message, PendingToolCall, RunStatus, SpanStatus, SpanType, TriggerSource } from "../trace/types";
 import type { RiskLevel } from "../mcp/tools";
 
 // Mirrors supabase/migrations, which is the source of truth.
@@ -63,7 +63,7 @@ export const sandboxChanges = traceeval.table("sandbox_changes", {
 });
 
 export const agentRuns = traceeval.table("agent_runs", {
-  id: uuid("id").primaryKey().defaultRandom(), ownerId: uuid("owner_id").notNull(), workflowId: uuid("workflow_id").notNull(), sandboxId: uuid("sandbox_id").notNull(), parentRunId: uuid("parent_run_id"), forkedFromStep: integer("forked_from_step"),
+  id: uuid("id").primaryKey().defaultRandom(), ownerId: uuid("owner_id").notNull(), workflowId: uuid("workflow_id").notNull(), sandboxId: uuid("sandbox_id").notNull(), parentRunId: uuid("parent_run_id"), forkedFromStep: integer("forked_from_step"), forkEdits: jsonb("fork_edits").$type<ForkEdit[]>().notNull().default([]),
   triggerSource: text("trigger_source").$type<TriggerSource>().notNull(), goalPrompt: text("goal_prompt").notNull(), status: text("status").$type<RunStatus>().notNull().default("RUNNING"), stopReason: text("stop_reason"), finalOutput: text("final_output"),
   configSnapshot: jsonb("config_snapshot").$type<WorkflowConfig>().notNull(), messagesSnapshot: jsonb("messages_snapshot").$type<Message[]>().notNull().default([]), pendingToolCall: jsonb("pending_tool_call").$type<PendingToolCall>(),
   totalSteps: integer("total_steps").notNull().default(0), totalTokens: integer("total_tokens").notNull().default(0), totalCostUsd: numeric("total_cost_usd", { precision: 12, scale: 6, mode: "number" }).notNull().default(0), totalDurationMs: integer("total_duration_ms").notNull().default(0),

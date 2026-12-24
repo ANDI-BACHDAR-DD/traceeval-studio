@@ -1,6 +1,11 @@
-import { Bot, Check, ClipboardList, Hand, LoaderCircle, Pencil, ShieldCheck, TriangleAlert, Wrench, X, type LucideIcon } from "lucide-react";
-import type { StepView } from "@/lib/trace/view";
+"use client";
+
+import { Bot, Check, ChevronDown, ClipboardList, Hand, LoaderCircle, Pencil, ShieldCheck, TriangleAlert, Wrench, X, type LucideIcon } from "lucide-react";
+import { modelLabel } from "@/lib/agents/models";
+import type { RunView, StepView } from "@/lib/trace/view";
 import { cn, formatCount, formatMs, formatUsd } from "@/lib/utils";
+import { Checkpoint } from "./checkpoint";
+import { ForkPanel } from "./fork-panel";
 import { Payload } from "./payload";
 
 type View = { icon: LucideIcon; tone: string; title: string; text?: string };
@@ -30,32 +35,44 @@ function describe(step: StepView): View {
   return { icon: Check, tone: "bg-ok text-white", title: `A person approved it ${waited}` };
 }
 
-/** `now` is what the run is doing at this moment, as the last line of the list. */
-export const StepList = ({ steps, now }: { steps: StepView[]; now?: string | null }) => (
+type Props = {
+  run: RunView; /** What the run is doing at this moment, as the last line of the list. */ now: string | null; off: string | null;
+  open: number | null; onOpen: (step: number | null) => void; onGoTo: (step: number) => void;
+};
+
+/** Every step in order. One of them can be open, with all that is known about it and the place to branch off. */
+export const StepList = ({ run, now, off, open, onOpen, onGoTo }: Props) => (
   <ol className="border-t">
-    {steps.map((step) => {
+    {run.trace.map((step) => {
       const { icon: Icon, tone, title, text } = describe(step);
-      const human = step.agentRole === "HUMAN_APPROVAL";
-      // What a model read is the whole conversation, which is the step before this one. Only its own words are shown.
-      const [input, output] = step.modelId ? [{}, step.outputPayload] : [step.inputPayload, step.outputPayload];
+      const index = step.stepIndex;
+      const isOpen = open === index;
+      // What a model read is the whole conversation, which is the checkpoint. Only its own words are shown.
+      const input = step.modelId ? {} : step.inputPayload;
+      const edited = run.forkedFromStep === index && run.forkEdits.includes("output");
       return (
-        <li key={step.stepIndex} id={`step-${step.stepIndex + 1}`} className={cn("scroll-mt-4 border-b py-4 target:bg-hold-soft", step.parentStep !== null && "sm:pl-12")}>
-          <div className="flex gap-4">
+        <li key={index} id={`step-${index + 1}`} className={cn("scroll-mt-4 border-b", step.parentStep !== null && "sm:pl-12", isOpen && "bg-ground/60")}>
+          <button type="button" aria-expanded={isOpen} onClick={() => onOpen(isOpen ? null : index)} className="flex w-full gap-4 py-4 pr-2 text-left hover:bg-ground">
             <span className={cn("mt-0.5 grid size-8 shrink-0 place-items-center rounded-sm", tone)}><Icon className="size-4.5" aria-hidden /></span>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-6">
-                <h3 className="font-bold break-words"><span className="num font-normal text-muted">{step.stepIndex + 1}. </span>{title}</h3>
-                {!human && step.durationMs > 0 && <p className="num text-sm text-muted">{formatMs(step.durationMs)}{step.modelId && <>, {formatCount(step.tokensIn)} tokens in, {formatCount(step.tokensOut)} out, {formatUsd(step.costUsd)}</>}</p>}
-              </div>
-              {text && <p className="mt-1 max-w-3xl whitespace-pre-wrap">{text}</p>}
-              <details className="mt-2"><summary className="text-sm text-muted underline underline-offset-4">Payloads and checkpoint</summary>
-                <div className="mt-3 grid gap-4 lg:grid-cols-2">
-                  <Payload label="In" value={input} /><Payload label="Out" value={output} />
-                </div>
-                <p className="mt-3 text-sm text-muted">Checkpoint: the conversation up to here, {step.checkpoint} {step.checkpoint === 1 ? "message" : "messages"}, is stored with this step.</p>
-              </details>
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-baseline justify-between gap-x-6">
+                <span className="font-bold break-words"><span className="num font-normal text-muted">{index + 1}. </span>{title}{edited && <span className="font-normal text-muted">, changed for this branch</span>}</span>
+                {step.agentRole !== "HUMAN_APPROVAL" && step.durationMs > 0 && <span className="num text-sm text-muted">{formatMs(step.durationMs)}{step.modelId && <>, {formatCount(step.tokensIn)} tokens in, {formatCount(step.tokensOut)} out, {formatUsd(step.costUsd)}</>}</span>}
+              </span>
+              {text && <span className="mt-1 block max-w-3xl whitespace-pre-wrap">{text}</span>}
+            </span>
+            <ChevronDown className={cn("mt-1.5 size-5 shrink-0 text-muted transition-transform", isOpen && "rotate-180")} aria-hidden />
+          </button>
+          {isOpen && (
+            <div className="space-y-7 px-3 pb-6 sm:pr-2 sm:pl-12">
+              <section><h4 className="mb-2 font-bold">Payloads</h4>
+                <div className="grid gap-4 lg:grid-cols-2"><Payload label="In" value={input} /><Payload label="Out" value={step.outputPayload} /></div>
+                {step.modelId && <p className="mt-2 text-sm text-muted">Answered by {modelLabel(step.modelId)}.</p>}
+              </section>
+              <section><h4 className="mb-2 font-bold">Another way from here</h4><ForkPanel run={run} step={index} off={off} onGoTo={onGoTo} /></section>
+              <section><h4 className="mb-2 font-bold">Checkpoint after this step</h4><Checkpoint runId={run.id} step={index} before={run.trace[index - 1]?.checkpoint ?? 1} /></section>
             </div>
-          </div>
+          )}
         </li>
       );
     })}

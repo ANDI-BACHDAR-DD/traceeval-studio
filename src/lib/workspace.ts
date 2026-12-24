@@ -1,8 +1,9 @@
-import { asc, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
 import { asUser, type Actor } from "./db/client";
 import { agentRuns, agentWorkflows, evalRuns, evalSuites, mcpTools, sandboxChanges, sandboxCustomers, sandboxes, sandboxIssues, sandboxMessages, sandboxOrders, sandboxPullRequests, traceSpans } from "./db/schema";
 import { inOrder } from "./mcp/tools";
-import { toStep, type RunView } from "./trace/view";
+import type { Message } from "./trace/types";
+import { toStep, type Relative, type RunView } from "./trace/view";
 
 export const isId = (id: string) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
 
@@ -10,7 +11,7 @@ export const isId = (id: string) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$
 // Lists leave out the large columns: checkpoints and conversations can be hundreds of kilobytes.
 const runColumns = {
   id: agentRuns.id, workflowId: agentRuns.workflowId, workflow: agentWorkflows.name, goal: agentRuns.goalPrompt, status: agentRuns.status, pending: agentRuns.pendingToolCall, promptVersion: sql<string>`${agentRuns.configSnapshot} ->> 'promptVersion'`,
-  steps: agentRuns.totalSteps, tokens: agentRuns.totalTokens, costUsd: agentRuns.totalCostUsd, durationMs: agentRuns.totalDurationMs, isSample: agentRuns.isSample, parentRunId: agentRuns.parentRunId, createdAt: agentRuns.createdAt,
+  steps: agentRuns.totalSteps, tokens: agentRuns.totalTokens, costUsd: agentRuns.totalCostUsd, durationMs: agentRuns.totalDurationMs, isSample: agentRuns.isSample, parentRunId: agentRuns.parentRunId, forkedFromStep: agentRuns.forkedFromStep, forkEdits: agentRuns.forkEdits, createdAt: agentRuns.createdAt,
 };
 const stepColumns = { runId: traceSpans.runId, stepIndex: traceSpans.stepIndex, parentStep: traceSpans.parentStep, agentRole: traceSpans.agentRole, spanType: traceSpans.spanType, toolName: traceSpans.toolName, status: traceSpans.status, durationMs: traceSpans.durationMs };
 
@@ -49,9 +50,33 @@ export async function viewRun(actor: Actor, id: string): Promise<RunView | null>
   const run = await loadRun(actor, id);
   if (!run) return null;
   const { config, createdAt, trace, changes, pending, ...rest } = run;
-  const [held] = pending ? await asUser(actor, (tx) => tx.select({ schema: mcpTools.inputSchema }).from(mcpTools).where(eq(mcpTools.toolName, pending.name)).orderBy(desc(mcpTools.isBuiltin)).limit(1)) : [];
-  return { ...rest, pending: pending && { ...pending, args: inOrder(pending.name, pending.args) }, pendingSchema: held?.schema ?? null, createdAt: createdAt.toISOString(), maxSteps: config.maxSteps, trace: trace.map(toStep), changes: changes.map((c) => ({ id: c.id, text: describeChange(c), stepIndex: c.stepIndex })) };
+  const [tools, family] = await Promise.all([listTools(actor), loadFamily(actor, run)]);
+  const known = (name: string) => tools.find((t) => t.toolName === name);
+  return {
+    ...rest, createdAt: createdAt.toISOString(), pending: pending && { ...pending, args: inOrder(pending.name, pending.args) }, pendingSchema: (pending && known(pending.name)?.inputSchema) ?? null, trace: trace.map(toStep), family,
+    config: { mode: config.orchestrationMode, executorPrompt: config.executorPrompt, verifierPrompt: config.verifierPrompt, modelId: config.modelId, maxSteps: config.maxSteps },
+    tools: config.enabledTools.map((name) => ({ name, risk: known(name)?.riskLevel ?? null })), changes: changes.map((c) => ({ id: c.id, text: describeChange(c), stepIndex: c.stepIndex })),
+  };
 }
+
+/** The runs that share steps with this one, oldest first: where it came from, the other branches from there, and its own. */
+async function loadFamily(actor: Actor, run: { id: string; parentRunId: string | null }): Promise<Relative[]> {
+  return asUser(actor, async (tx) => {
+    const origins = [run.id, ...(run.parentRunId ? [run.parentRunId] : [])];
+    const runs = await tx.select({
+      id: agentRuns.id, status: agentRuns.status, isSample: agentRuns.isSample, parentRunId: agentRuns.parentRunId, forkedFromStep: agentRuns.forkedFromStep, forkEdits: agentRuns.forkEdits,
+      outcome: sql<string | null>`coalesce(${agentRuns.finalOutput}, ${agentRuns.stopReason})`, steps: agentRuns.totalSteps, costUsd: agentRuns.totalCostUsd, durationMs: agentRuns.totalDurationMs,
+    }).from(agentRuns).where(or(inArray(agentRuns.id, origins), inArray(agentRuns.parentRunId, origins))).orderBy(asc(agentRuns.createdAt)).limit(30);
+    if (runs.length < 2) return [];
+    const { runId, ...columns } = stepColumns;
+    const steps = await tx.select({ runId, ...columns }).from(traceSpans).where(inArray(traceSpans.runId, runs.map((r) => r.id))).orderBy(asc(traceSpans.stepIndex));
+    return runs.map((r) => ({ ...r, trace: steps.filter((s) => s.runId === r.id).map(({ runId: _, ...s }) => s) }));
+  });
+}
+
+/** The conversation as it was after one step. Null when there is no such step. */
+export const loadCheckpoint = (actor: Actor, runId: string, step: number): Promise<Message[] | null> =>
+  !isId(runId) ? Promise.resolve(null) : asUser(actor, async (tx) => (await tx.select({ messages: traceSpans.messagesCheckpoint }).from(traceSpans).where(and(eq(traceSpans.runId, runId), eq(traceSpans.stepIndex, step))))[0]?.messages ?? null);
 
 export const listWorkflows = (actor: Actor) => asUser(actor, (tx) => tx.select().from(agentWorkflows).orderBy(asc(agentWorkflows.createdAt), asc(sql`case ${agentWorkflows.slug} when 'refund-resolution' then 0 when 'pr-security-triage' then 1 else 2 end`)));
 export const loadWorkflow = (actor: Actor, id: string) => (!isId(id) ? Promise.resolve(null) : asUser(actor, async (tx) => (await tx.select().from(agentWorkflows).where(eq(agentWorkflows.id, id)))[0] ?? null));

@@ -136,7 +136,7 @@ describe("a person's answer", () => {
     await drive(visitor, id, { source: actor([{ say: "Refunded." }, PASS]).source });
     expect(await view(id, visitor)).toMatchObject({ status: "COMPLETED", isSample: false, parentRunId: sample });
     expect(await order(id)).toEqual({ status: "REFUNDED", refunded: "120.00" });
-    expect(await view(sample, visitor)).toEqual(before);
+    expect(await view(sample, visitor)).toEqual({ ...before, family: [expect.objectContaining({ id: sample }), expect.objectContaining({ id, forkedFromStep: 6 })] });
     expect(await order(sample)).toEqual({ status: "DELIVERED", refunded: "0.00" });
     // What earlier sample runs did came along, and the next visitor sees none of it.
     expect(await order(id, "ORD-871")).toEqual({ status: "REFUNDED", refunded: "89.00" });
