@@ -27,7 +27,8 @@ export const ENGINE_RULES = {
 } as const;
 
 const FALLBACK: Record<string, string> = { "gemini-3.5-flash-lite": "gemini-3.6-flash", "gemini-3.6-flash": "gemini-3.5-flash-lite" };
-const ATTEMPT_MS = 40_000;
+/** The slowest good answers take ten seconds. A call that hangs longer than this seldom comes back, and another one often does at once. */
+const ATTEMPT_MS = 25_000;
 /** Pauses before each further attempt. Limits per minute pass by themselves, and the two models have separate ones. */
 const PAUSES_MS = [0, 2_000, 6_000, 12_000];
 const PATIENT_MS = [0, 3_000, 8_000, 15_000, 25_000];

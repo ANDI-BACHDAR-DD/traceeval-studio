@@ -114,6 +114,23 @@ describe("an evaluation", () => {
     expect(model.asked).toHaveLength(11);
   });
 
+  test("asks a busy judge three times before it stops, and does not run the case again", async () => {
+    const { id, go, view, model, events } = await begin([golden("a")], [PLAN, { say: "Done." }, PASS, 503, 503, scored(4)]);
+    const patient = (source = model.source) => evaluate(owner, id, { source, judgeMs: 1, onEvent: (e) => events.push(e) });
+    await patient();
+    expect(await view()).toMatchObject({ status: "DONE", avgTaskScore: 4 });
+    expect(model.asked).toHaveLength(6);
+    expect(events.filter((e) => e.type === "case" && e.doing === "JUDGING" && e.retrying)).toHaveLength(2);
+
+    const second = await begin([golden("a")], [PLAN, { say: "Done." }, PASS, 503, 503, 503, scored(5)]);
+    await evaluate(owner, second.id, { source: second.model.source, judgeMs: 1 });
+    expect(await second.view()).toMatchObject({ status: "STOPPED", results: [] });
+    await resumeEvaluation(owner, second.id);
+    await second.go();
+    expect(await second.view()).toMatchObject({ status: "DONE", avgTaskScore: 5 });
+    expect(second.model.asked).toHaveLength(7);
+  });
+
   test("is patient with a busy model, but never lets another one answer", async () => {
     const { go, view, model } = await begin([golden("a")], [429, PLAN, { say: "Done." }, PASS, scored(4)]);
     await go();

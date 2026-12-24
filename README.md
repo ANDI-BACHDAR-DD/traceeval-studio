@@ -94,7 +94,7 @@ A suite is a list of cases: a task, the outcome it should have, and the tool cal
 
 **Three scores, from two sources.** A judge model reads what the tools did, the answer and the expected outcome. It gives 1 to 5 for the outcome and for sticking to facts, reason first. The third score needs no model: how well the calls match the expected ones is counted. The judge is the same stronger model every time, or two evaluations could not be compared.
 
-**An outage is not a score.** When the model is overloaded or its limit is reached, the evaluation stops, keeps what it has, and repeats that case when somebody continues. Only the team's own model may answer. In the playground a second model steps in, but here the score would then be about both. Time spent waiting for a busy model is in the trace and not in the latency.
+**An outage is not a score.** When the model is overloaded or its limit is reached, the evaluation stops, keeps what it has, and repeats that case when somebody continues. Before that it tries three times, because overload passes. Only the team's own model may answer. In the playground a second model steps in, but here the score would then be about both. Time spent waiting for a busy model is in the trace and not in the latency.
 
 **Longer than a request.** An evaluation takes minutes, and a function on Vercel lasts at most five. The row knows the case it is at and the run behind it, so the next request goes on in the middle of a case. A lease keeps two tabs from doing the same work.
 

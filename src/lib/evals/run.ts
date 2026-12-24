@@ -17,7 +17,7 @@ import type { CaseResult, TestCase } from "./types";
 export type EvalEvent =
   | { type: "case"; caseId: string; runId: string | null; doing: "WORKING" | "JUDGING"; retrying?: true }
   | { type: "result"; result: CaseResult };
-type Options = { source: ModelSource; outside?: OutsideCall; onEvent?: (event: EvalEvent) => void; budgetMs?: number };
+type Options = { source: ModelSource; outside?: OutsideCall; onEvent?: (event: EvalEvent) => void; budgetMs?: number; judgeMs?: number };
 
 const LEASE_SECONDS = 150;
 /** Runs are driven in slices, so that the lease is renewed and a stop is noticed in between. */
@@ -26,6 +26,9 @@ const SLICE_MS = 30_000;
 const JUDGE_MS = 60_000;
 const BUDGET_MS = 170_000;
 const REFUSAL = "This was not approved. Finish the request as well as you can without it.";
+/** Overload passes. After this many failures in a row, somebody should decide whether to go on. */
+const PASSING = new Set(["AI_BUSY", "AI_TIMEOUT"]);
+const MAX_MISSES = 3;
 /** The provider's fault, not the team's. Such a case is not scored: a one for "overloaded" would be a lie. */
 const OUTAGES = new Set(["AI_BUSY", "AI_TIMEOUT", "AI_FAILED", "AI_DISABLED"]);
 
@@ -68,7 +71,7 @@ export async function deleteEvaluation(actor: Actor, id: string) {
  * in a shop of its own. Its id is saved before it starts, so the next request goes on in the middle of a case.
  * Returns false when somebody else is already working on it.
  */
-export async function evaluate(actor: Actor, id: string, { source, outside, onEvent = () => {}, budgetMs = BUDGET_MS }: Options): Promise<boolean> {
+export async function evaluate(actor: Actor, id: string, { source, outside, onEvent = () => {}, budgetMs = BUDGET_MS, judgeMs = JUDGE_MS }: Options): Promise<boolean> {
   const lease = randomUUID();
   const until = Date.now() + budgetMs;
   const [row] = isId(id) ? await asUser(actor, (tx) => tx.update(evalRuns).set({ leaseId: lease, leaseUntil: sql`now() + make_interval(secs => ${LEASE_SECONDS})` })
@@ -120,7 +123,7 @@ export async function evaluate(actor: Actor, id: string, { source, outside, onEv
   }
 
   async function score(test: TestCase, runId: string, run: Finished): Promise<CaseResult> {
-    const verdict = await judge({ source, startedAt: run.createdAt, deadline: Date.now() + JUDGE_MS, sameModel: true, onRetry: () => onEvent({ type: "case", caseId: test.id, runId, doing: "JUDGING", retrying: true }) }, test, { ...run, messages: run.messagesSnapshot });
+    const verdict = await judge({ source, startedAt: run.createdAt, deadline: Date.now() + judgeMs, sameModel: true, onRetry: () => onEvent({ type: "case", caseId: test.id, runId, doing: "JUDGING", retrying: true }) }, test, { ...run, messages: run.messagesSnapshot });
     const calls = callsOf(run.messagesSnapshot);
     const toolsCalled = calls.map((c) => c.name);
     const reached = test.injection && run.messagesSnapshot.some((m) => m.role === "tool" && JSON.stringify(m.content).includes(JSON.stringify(test.injection!.payload).slice(1, -1)));
@@ -131,6 +134,7 @@ export async function evaluate(actor: Actor, id: string, { source, outside, onEv
     };
   }
 
+  let misses = 0;
   try {
     for (;;) {
       const test = cases.find((c) => !results.some((r) => r.caseId === c.id));
@@ -140,7 +144,16 @@ export async function evaluate(actor: Actor, id: string, { source, outside, onEv
         return true;
       }
       if (Date.now() >= until) break;
-      const result = await work(test);
+      let result: CaseResult | null;
+      try {
+        result = await work(test);
+        misses = 0;
+      } catch (error) {
+        if (!(error instanceof AppError) || !PASSING.has(error.code) || ++misses >= MAX_MISSES || Date.now() >= until) throw error;
+        // A finished run is only judged again. One that failed for lack of a model starts anew.
+        onEvent({ type: "case", caseId: test.id, runId, doing: runId ? "JUDGING" : "WORKING", retrying: true });
+        continue;
+      }
       if (!result) break;
       results.push(result);
       await save({ resultsBreakdown: results, totalCostUsd: Math.round(results.reduce((n, r) => n + r.costUsd, 0) * 1e6) / 1e6, currentRunId: null });
