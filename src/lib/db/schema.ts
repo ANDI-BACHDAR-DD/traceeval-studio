@@ -28,7 +28,7 @@ export const mcpTools = traceeval.table("mcp_tools", {
 });
 
 export const sandboxes = traceeval.table("sandboxes", {
-  id: uuid("id").primaryKey().defaultRandom(), ownerId: uuid("owner_id").notNull(), isSample: boolean("is_sample").notNull().default(false), sessionKey: text("session_key"), createdAt: at("created_at").notNull().defaultNow(),
+  id: uuid("id").primaryKey().defaultRandom(), ownerId: uuid("owner_id").notNull(), isSample: boolean("is_sample").notNull().default(false), isWorkbench: boolean("is_workbench").notNull().default(false), sessionKey: text("session_key"), createdAt: at("created_at").notNull().defaultNow(),
 });
 
 export const sandboxCustomers = traceeval.table("sandbox_customers", {
@@ -68,6 +68,7 @@ export const agentRuns = traceeval.table("agent_runs", {
   configSnapshot: jsonb("config_snapshot").$type<WorkflowConfig>().notNull(), messagesSnapshot: jsonb("messages_snapshot").$type<Message[]>().notNull().default([]), pendingToolCall: jsonb("pending_tool_call").$type<PendingToolCall>(),
   totalSteps: integer("total_steps").notNull().default(0), totalTokens: integer("total_tokens").notNull().default(0), totalCostUsd: numeric("total_cost_usd", { precision: 12, scale: 6, mode: "number" }).notNull().default(0), totalDurationMs: integer("total_duration_ms").notNull().default(0),
   isSample: boolean("is_sample").notNull().default(false), sessionKey: text("session_key"), createdAt: at("created_at").notNull().defaultNow(), completedAt: at("completed_at"),
+  leaseId: uuid("lease_id"), leaseUntil: at("lease_until"), outsideCall: text("outside_call"),
 });
 
 export const traceSpans = traceeval.table("trace_spans", {

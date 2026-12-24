@@ -1,15 +1,23 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { RiskBadge } from "@/components/badges";
 import { EmptyWorkspace } from "@/components/empty-workspace";
+import { ConnectForm } from "@/components/tools/connect-form";
+import { ToolInspector } from "@/components/tools/inspector";
+import { SubmitButton } from "@/components/ui/submit-button";
 import { requireMember } from "@/lib/auth";
-import { SERVERS } from "@/lib/mcp/tools";
+import { inOrder, isToolName, SERVERS, type ToolName } from "@/lib/mcp/tools";
 import { cn, formatAgo } from "@/lib/utils";
 import { listTools, loadSandbox } from "@/lib/workspace";
+import { resetShopAction } from "./actions";
 
 export const metadata: Metadata = { title: "Tools" };
 
-type Field = { type?: string; description?: string; enum?: string[] };
+/** Arguments to start from, so the first click shows something. */
+const EXAMPLES: Record<ToolName, Record<string, unknown>> = {
+  query_orders: { customer_id: "C-104" }, get_customer_profile: { customer_id: "C-131" }, issue_order_refund: { order_id: "ORD-882", amount_usd: 20, reason: "Scratched on arrival" }, update_order_status: { order_id: "ORD-879", status: "DELIVERED" },
+  search_issues: { query: "checkout" }, get_pull_request_diff: { pull_number: 214 }, merge_pull_request: { pull_number: 212 },
+  draft_internal_note: { subject: "Try-out", body: "Written from the tool inspector." }, post_slack_message: { channel: "#support", text: "Hello from the tool inspector." }, send_customer_email: { to: "maya.lindgren@example.com", subject: "Your order ORD-882", body: "Your order is on its way." },
+};
 const usd = (value: string) => `$${Number(value).toFixed(2)}`;
 
 function Table({ caption, head, rows }: { caption: string; head: string[]; rows: { key: string | number; cells: ReactNode[] }[] }) {
@@ -26,43 +34,26 @@ function Table({ caption, head, rows }: { caption: string; head: string[]; rows:
 export default async function ToolsPage() {
   const { user } = await requireMember("/dashboard/mcp");
   const [tools, shop] = await Promise.all([listTools(user), loadSandbox(user)]);
-  const servers = [...new Set(tools.map((t) => t.serverName))];
   return (
     <div className="space-y-14">
       <section>
         <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Tools</h1>
-        <p className="mt-2 max-w-2xl text-lg text-muted">Three built-in servers follow the Model Context Protocol’s way of describing a tool. They need no setup, because they work on the shop below.</p>
-        <div className="mt-8 space-y-10">
-          {servers.map((server) => (
-            <div key={server}>
-              <h2 className="font-mono text-xl">{server}</h2>
-              <p className="text-muted">{SERVERS[server as keyof typeof SERVERS]}</p>
-              <ul className="mt-3 divide-y border-y">
-                {tools.filter((t) => t.serverName === server).map((tool) => {
-                  const fields = Object.entries((tool.inputSchema.properties ?? {}) as Record<string, Field>);
-                  const required = (tool.inputSchema.required ?? []) as string[];
-                  return (
-                    <li key={tool.id} className="grid gap-x-8 gap-y-2 py-4 md:grid-cols-[9.500rem_1fr]">
-                      <div><RiskBadge risk={tool.riskLevel} /></div>
-                      <div className="min-w-0">
-                        <h3 className="font-mono">{tool.toolName}</h3>
-                        <p>{tool.description}</p>
-                        <details className="mt-1.5"><summary className="text-sm text-muted underline underline-offset-4">Arguments</summary>
-                          <dl className="mt-2 space-y-1 text-sm">{fields.map(([name, field]) => <div key={name}><dt className="inline font-mono">{name}</dt><dd className="inline text-muted">, {field.enum ? field.enum.join(" or ") : field.type}{required.includes(name) ? "" : ", optional"}{field.description && `. ${field.description}`}</dd></div>)}</dl>
-                        </details>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
+        <p className="mt-2 max-w-2xl text-lg text-muted">Tools come from servers that speak the Model Context Protocol. Choose one to call it yourself and read the messages that go back and forth.</p>
+        <div className="mt-8">
+          <ToolInspector about={SERVERS} tools={tools.map((t) => ({ id: t.id, server: t.serverName, name: t.toolName, description: t.description, risk: t.riskLevel, schema: { ...t.inputSchema, properties: inOrder(t.toolName, (t.inputSchema.properties ?? {}) as Record<string, unknown>) }, outside: !t.isBuiltin, example: isToolName(t.toolName) ? EXAMPLES[t.toolName] : {} }))} />
         </div>
       </section>
 
       <section>
-        <h2 className="text-3xl font-bold tracking-tight">The shop, as the runs left it</h2>
-        <p className="mt-2 max-w-2xl text-muted">Harbor & Pine is invented. Its rows are real rows in PostgreSQL, and the tools read and change them. An order can never be refunded for more than was paid: the table itself refuses.</p>
+        <h2 className="text-3xl font-bold tracking-tight">Connect another server</h2>
+        <p className="mt-2 mb-6 max-w-2xl text-muted">Its tools appear above, and you can give them to a team. They start as high risk, whatever the server says about them, until you decide otherwise.</p>
+        <ConnectForm />
+      </section>
+
+      <section>
+        <h2 className="text-3xl font-bold tracking-tight">{shop && !shop.isSample ? "Your shop" : "The shop, as the sample runs left it"}</h2>
+        <p className="mt-2 max-w-2xl text-muted">Harbor & Pine is invented. Its rows are real rows in PostgreSQL, and the tools read and change them. An order can never be refunded for more than was paid: the table itself refuses.{shop && !shop.isSample && " This copy belongs to the tools above. Each run works in a copy of its own."}</p>
+        {shop && !shop.isSample && <form action={resetShopAction} className="mt-4"><SubmitButton variant="outline" pendingText="Opening a new shop">Start over with a fresh shop</SubmitButton></form>}
         {!shop ? <div className="mt-6"><EmptyWorkspace /></div> : (
           <div className="mt-8 space-y-10">
             <div><h3 className="mb-3 text-xl font-bold">Orders</h3>
@@ -70,7 +61,7 @@ export default async function ToolsPage() {
                 <span key="id" className="num whitespace-nowrap">{o.id}</span>, <span key="c">{o.customerName} <span className="num whitespace-nowrap text-muted">{o.customerId}</span></span>, o.itemName, <span key="a" className="num">{usd(o.amountUsd)}</span>,
                 <span key="r" className={cn("num", Number(o.refundedAmountUsd) === 0 && "text-muted")}>{usd(o.refundedAmountUsd)}</span>, o.status.charAt(0) + o.status.slice(1).toLowerCase(), o.deliveredAt ? <span key="d" className="whitespace-nowrap">{formatAgo(o.deliveredAt)}</span> : <span key="d" className="text-muted">not yet</span>,
               ] }))} /></div>
-            <div><h3 className="mb-3 text-xl font-bold">Messages the agents wrote</h3>
+            <div><h3 className="mb-3 text-xl font-bold">Messages</h3>
               {shop.messages.length === 0 && <p className="border-y py-5 text-muted">No messages yet.</p>}
               <ul className="divide-y border-y empty:hidden">{shop.messages.map((m) => (
                 <li key={m.id} className="py-3"><details><summary><span className="font-bold">{{ EMAIL: "Email", NOTE: "Internal note", SLACK: "Chat message" }[m.channel]}{m.recipient && ` to ${m.recipient}`}</span>{m.subject && `, ${m.subject}`} <span className="text-sm text-muted">{formatAgo(m.createdAt)}</span></summary><p className="mt-2 max-w-3xl whitespace-pre-wrap">{m.body}</p></details></li>

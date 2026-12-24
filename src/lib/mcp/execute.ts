@@ -3,8 +3,8 @@ import type { Tx } from "../db/client";
 import { sandboxCustomers, sandboxIssues, sandboxMessages, sandboxOrders, sandboxPullRequests } from "../db/schema";
 import { isToolName, TOOLS, type ToolInput, type ToolName } from "./tools";
 
-/** Where a tool call happens. Run and step end up in sandbox_changes, next to what the call changed. */
-export type ToolContext = { tx: Tx; sandboxId: string; runId: string; stepIndex: number; now: Date };
+/** Where a tool call happens. Run and step end up in sandbox_changes, next to what the call changed. The tool inspector has neither. */
+export type ToolContext = { tx: Tx; sandboxId: string; runId?: string; stepIndex?: number; now: Date };
 export type ToolResult = { ok: true; data: Record<string, unknown> } | { ok: false; error: string };
 
 const refuse = (error: string): ToolResult => ({ ok: false, error });
@@ -109,7 +109,7 @@ export async function executeTool(name: string, input: unknown, context: ToolCon
   if (!isToolName(name)) return refuse(`There is no tool ${name}.`);
   const parsed = TOOLS[name].input.safeParse(input);
   if (!parsed.success) return refuse(`Invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}`);
-  await context.tx.execute(sql`select set_config('app.run_id', ${context.runId}, true), set_config('app.step_index', ${String(context.stepIndex)}, true)`);
+  await context.tx.execute(sql`select set_config('app.run_id', ${context.runId ?? ""}, true), set_config('app.step_index', ${String(context.stepIndex ?? "")}, true)`);
   const result = await (handlers[name] as (input: unknown, context: ToolContext) => Promise<ToolResult>)(parsed.data, context);
   await context.tx.execute(sql`select set_config('app.run_id', '', true), set_config('app.step_index', '', true)`);
   return result;

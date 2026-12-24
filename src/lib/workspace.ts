@@ -1,14 +1,16 @@
-import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { asc, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
 import { asUser, type Actor } from "./db/client";
 import { agentRuns, agentWorkflows, evalRuns, evalSuites, mcpTools, sandboxChanges, sandboxCustomers, sandboxes, sandboxIssues, sandboxMessages, sandboxOrders, sandboxPullRequests, traceSpans } from "./db/schema";
+import { inOrder } from "./mcp/tools";
+import { toStep, type RunView } from "./trace/view";
 
-const isId = (id: string) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
+export const isId = (id: string) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
 
 // Everything here runs as the member role: a missing filter shows less, never someone else's rows.
 // Lists leave out the large columns: checkpoints and conversations can be hundreds of kilobytes.
 const runColumns = {
   id: agentRuns.id, workflowId: agentRuns.workflowId, workflow: agentWorkflows.name, goal: agentRuns.goalPrompt, status: agentRuns.status, pending: agentRuns.pendingToolCall, promptVersion: sql<string>`${agentRuns.configSnapshot} ->> 'promptVersion'`,
-  steps: agentRuns.totalSteps, tokens: agentRuns.totalTokens, costUsd: agentRuns.totalCostUsd, durationMs: agentRuns.totalDurationMs, isSample: agentRuns.isSample, createdAt: agentRuns.createdAt,
+  steps: agentRuns.totalSteps, tokens: agentRuns.totalTokens, costUsd: agentRuns.totalCostUsd, durationMs: agentRuns.totalDurationMs, isSample: agentRuns.isSample, parentRunId: agentRuns.parentRunId, createdAt: agentRuns.createdAt,
 };
 const stepColumns = { runId: traceSpans.runId, stepIndex: traceSpans.stepIndex, parentStep: traceSpans.parentStep, agentRole: traceSpans.agentRole, spanType: traceSpans.spanType, toolName: traceSpans.toolName, status: traceSpans.status, durationMs: traceSpans.durationMs };
 
@@ -23,24 +25,45 @@ export type RunSummary = Awaited<ReturnType<typeof listRuns>>[number];
 
 export const loadRun = (actor: Actor, id: string) =>
   !isId(id) ? Promise.resolve(null) : asUser(actor, async (tx) => {
-    const [run] = await tx.select({ ...runColumns, config: agentRuns.configSnapshot, finalOutput: agentRuns.finalOutput, stopReason: agentRuns.stopReason, parentRunId: agentRuns.parentRunId }).from(agentRuns)
+    const [run] = await tx.select({ ...runColumns, config: agentRuns.configSnapshot, finalOutput: agentRuns.finalOutput, stopReason: agentRuns.stopReason, busy: sql<boolean>`coalesce(${agentRuns.leaseUntil} > now(), false)` }).from(agentRuns)
       .innerJoin(agentWorkflows, eq(agentWorkflows.id, agentRuns.workflowId)).where(eq(agentRuns.id, id));
     if (!run) return null;
-    const steps = await tx.select().from(traceSpans).where(eq(traceSpans.runId, id)).orderBy(asc(traceSpans.stepIndex));
+    const { messagesCheckpoint, ...columns } = getTableColumns(traceSpans);
+    const steps = await tx.select({ ...columns, checkpoint: sql<number>`jsonb_array_length(${messagesCheckpoint})` }).from(traceSpans).where(eq(traceSpans.runId, id)).orderBy(asc(traceSpans.stepIndex));
     const changes = await tx.select().from(sandboxChanges).where(eq(sandboxChanges.runId, id)).orderBy(asc(sandboxChanges.id));
     return { ...run, trace: steps, changes };
   });
+
+type Loaded = NonNullable<Awaited<ReturnType<typeof loadRun>>>;
+function describeChange({ entity, entityId, before, after }: Loaded["changes"][number]): string {
+  if (entity === "ORDER") {
+    const changes = [["refunded", `$${Number(before?.refunded_amount_usd).toFixed(2)}`, `$${Number(after.refunded_amount_usd).toFixed(2)}`], ["", String(before?.status).toLowerCase(), String(after.status).toLowerCase()]] as const;
+    return `${entityId}: ${changes.filter(([, from, to]) => from !== to).map(([what, from, to]) => `${what} ${from} → ${to}`.trim()).join(", ")}`;
+  }
+  if (entity === "PULL_REQUEST") return `#${entityId}: ${String(before?.state).toLowerCase()} → ${String(after.state).toLowerCase()}`;
+  return { EMAIL: `Email to ${after.recipient}: ${after.subject}`, NOTE: `Internal note: ${after.subject}`, SLACK: `Message in ${after.recipient}` }[String(after.channel) as "EMAIL" | "NOTE" | "SLACK"];
+}
+
+/** A run for the browser: plain JSON, the same from a page and from the API. */
+export async function viewRun(actor: Actor, id: string): Promise<RunView | null> {
+  const run = await loadRun(actor, id);
+  if (!run) return null;
+  const { config, createdAt, trace, changes, pending, ...rest } = run;
+  const [held] = pending ? await asUser(actor, (tx) => tx.select({ schema: mcpTools.inputSchema }).from(mcpTools).where(eq(mcpTools.toolName, pending.name)).orderBy(desc(mcpTools.isBuiltin)).limit(1)) : [];
+  return { ...rest, pending: pending && { ...pending, args: inOrder(pending.name, pending.args) }, pendingSchema: held?.schema ?? null, createdAt: createdAt.toISOString(), maxSteps: config.maxSteps, trace: trace.map(toStep), changes: changes.map((c) => ({ id: c.id, text: describeChange(c), stepIndex: c.stepIndex })) };
+}
 
 export const listWorkflows = (actor: Actor) => asUser(actor, (tx) => tx.select().from(agentWorkflows).orderBy(asc(agentWorkflows.createdAt), asc(sql`case ${agentWorkflows.slug} when 'refund-resolution' then 0 when 'pr-security-triage' then 1 else 2 end`)));
 export const loadWorkflow = (actor: Actor, id: string) => (!isId(id) ? Promise.resolve(null) : asUser(actor, async (tx) => (await tx.select().from(agentWorkflows).where(eq(agentWorkflows.id, id)))[0] ?? null));
 export const listTools = (actor: Actor) => asUser(actor, (tx) => tx.select().from(mcpTools).orderBy(desc(mcpTools.isBuiltin), desc(mcpTools.serverName), sql`array_position(array['LOW', 'MEDIUM', 'HIGH'], ${mcpTools.riskLevel})`, asc(mcpTools.toolName)));
 
-/** The shop as the runs left it. */
+/** The shop of the tool inspector, or, before a demo visitor has used it, the one the sample runs worked in. */
 export const loadSandbox = (actor: Actor) =>
   asUser(actor, async (tx) => {
-    const [sandbox] = await tx.select().from(sandboxes).orderBy(asc(sandboxes.createdAt)).limit(1);
+    const [sandbox] = await tx.select().from(sandboxes).where(or(eq(sandboxes.isWorkbench, true), eq(sandboxes.isSample, true))).orderBy(desc(sandboxes.isWorkbench)).limit(1);
     if (!sandbox) return null;
     return {
+      isSample: sandbox.isSample,
       customers: await tx.select().from(sandboxCustomers).where(eq(sandboxCustomers.sandboxId, sandbox.id)).orderBy(asc(sandboxCustomers.id)),
       orders: await tx.select().from(sandboxOrders).where(eq(sandboxOrders.sandboxId, sandbox.id)).orderBy(desc(sandboxOrders.id)),
       issues: await tx.select().from(sandboxIssues).where(eq(sandboxIssues.sandboxId, sandbox.id)).orderBy(desc(sandboxIssues.number)),

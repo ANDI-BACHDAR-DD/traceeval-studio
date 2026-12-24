@@ -66,6 +66,6 @@ describe("the time axis", () => {
 
 test("the login page only sends people to pages of this app", () => {
   const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
-  for (const path of ["/dashboard", "/dashboard/mcp", `/dashboard/traces/${id}`, `/dashboard/agents/${id}`, "/dashboard/evals"]) expect(safeNext(path)).toBe(path);
+  for (const path of ["/dashboard", "/dashboard/mcp", `/dashboard/traces/${id}`, `/dashboard/agents/${id}`, "/dashboard/evals", "/dashboard/playground"]) expect(safeNext(path)).toBe(path);
   for (const path of ["https://evil.example", "//evil.example", "/dashboard/../login", "/dashboard@evil.example", undefined, 7]) expect(safeNext(path)).toBe("/dashboard");
 });

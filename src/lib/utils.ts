@@ -30,3 +30,15 @@ export function formatAgo(date: Date, now = new Date()): string {
   if (minutes < 48 * 60) return `${plural(Math.round(minutes / 60), "hour")} ago`;
   return `${plural(Math.round(minutes / 1440), "day")} ago`;
 }
+
+/** Text from a model or another server, made safe to store: PostgreSQL refuses NUL and half of a surrogate pair. */
+export function cleanText(text: string, max: number): string {
+  const short = text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return short.replaceAll("\u0000", "").replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD").trim();
+}
+export function cleanJson<T>(value: T, max = 20_000): T {
+  if (typeof value === "string") return (cleanText(value, max) as T);
+  if (Array.isArray(value)) return value.map((v) => cleanJson(v, max)) as T;
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [cleanText(k, 200), cleanJson(v, max)])) as T;
+  return value;
+}

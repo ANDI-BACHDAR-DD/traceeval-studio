@@ -10,7 +10,7 @@ const schema = z.object({
   APP_URL: optional,
   // Password of demo@traceeval.dev, the shared account behind the demo button.
   DEMO_PASSWORD: optional,
-  // Runs the agents, from phase 2 on. The samples work without it.
+  // Runs the agents. Everything else works without it.
   GEMINI_API_KEY: optional,
 });
 

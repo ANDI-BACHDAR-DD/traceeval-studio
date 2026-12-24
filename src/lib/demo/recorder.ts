@@ -49,13 +49,13 @@ export class Recorder {
   }
 
   /** One answer of a model. Reads the whole conversation, which is why later steps cost more. */
-  private think(agentRole: ModelRole, content: string, output: Record<string, unknown>, spanType: "REASONING" | "FINAL_ANSWER", toolCall?: ToolCall) {
+  private think(agentRole: ModelRole, content: string, output: Record<string, unknown>, spanType: "REASONING" | "FINAL_ANSWER", extra: { toolCall?: ToolCall; verdict?: "PASS" } = {}) {
     const { config } = this.run;
     const system = { PLANNER: config.plannerPrompt, EXECUTOR: config.executorPrompt, VERIFIER: config.verifierPrompt }[agentRole];
     const tools = agentRole === "EXECUTOR" ? config.enabledTools.filter(isToolName).map((name) => ({ name, description: TOOLS[name].description, inputSchema: inputSchema(name) })) : [];
     const [tokensIn, tokensOut] = [tokens(system) + tokens(this.messages) + tokens(tools), tokens(output)];
     const read = this.messages.length;
-    this.messages.push({ role: "assistant", agent: agentRole, content, ...(toolCall && { toolCall }) });
+    this.messages.push({ role: "assistant", agent: agentRole, content, ...extra });
     const ms = 420 + tokensOut * 7 + Math.round(tokensIn / 9) + ((this.step * 137) % 180);
     this.modelTurns++;
     this.worked += ms;
@@ -72,7 +72,7 @@ export class Recorder {
   /** The executor asks for a tool. Low and medium risk runs at once; high risk waits for `person`. */
   async call<N extends ToolName>(name: N, args: ToolInput<N>, thought: string, person?: Person<N>): Promise<Record<string, unknown>> {
     const call: ToolCall = { id: `call_${this.step}`, name, args: args as Record<string, unknown> };
-    this.think("EXECUTOR", thought, { thought, toolCall: { name, args } }, "REASONING", call);
+    this.think("EXECUTOR", thought, { thought, toolCall: { name, args } }, "REASONING", { toolCall: call });
     const asked = this.step - 1;
     if (TOOLS[name].risk !== "HIGH") return this.execute(call, asked);
 
@@ -104,7 +104,7 @@ export class Recorder {
   /** The same call once too often. It is recorded, not run. */
   async loop<N extends ToolName>(name: N, args: ToolInput<N>, thought: string) {
     const call: ToolCall = { id: `call_${this.step}`, name, args: args as Record<string, unknown> };
-    this.think("EXECUTOR", thought, { thought, toolCall: { name, args } }, "REASONING", call);
+    this.think("EXECUTOR", thought, { thought, toolCall: { name, args } }, "REASONING", { toolCall: call });
     const reason = `${name} was called three times in a row with the same arguments. The third call was not run.`;
     this.record({ parentStep: this.step - 1, agentRole: "MCP_TOOL", spanType: "TOOL_CALL", toolName: name, inputPayload: call.args, outputPayload: { error: "LOOP_DETECTED", reason }, status: "ERROR" }, 0);
     await this.save({ status: "LOOP_DETECTED", stopReason: reason });
@@ -112,7 +112,7 @@ export class Recorder {
 
   async answer(text: string, check?: string) {
     this.think("EXECUTOR", text, { text }, "FINAL_ANSWER");
-    if (check) this.think("VERIFIER", check, { verdict: "PASS", reason: check }, "REASONING");
+    if (check) this.think("VERIFIER", check, { verdict: "PASS", reason: check }, "REASONING", { verdict: "PASS" });
     await this.save({ status: "COMPLETED", finalOutput: text });
   }
 

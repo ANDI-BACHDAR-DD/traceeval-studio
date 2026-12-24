@@ -9,8 +9,8 @@ export function clientIp(headers: Headers): string {
 }
 
 /** Fixed window, counted in one atomic upsert. Keys are hashed so no IP address is stored. */
-export async function rateLimit(scope: string, identity: string, limit: number, windowSeconds: number) {
+export async function rateLimit(scope: string, identity: string, limit: number, windowSeconds: number, message = "Too many requests. Wait a moment, then try again.") {
   const key = createHash("sha256").update(`${scope}:${identity}`).digest("base64url");
   const rows = await asServer((tx) => tx.execute<{ ok: boolean }>(sql`select traceeval_private.hit_rate_limit(${key}, ${limit}, ${windowSeconds}) as ok`));
-  if (!rows[0]?.ok) throw tooMany("RATE_LIMITED", "Too many requests. Wait a moment, then try again.", windowSeconds * 1000);
+  if (!rows[0]?.ok) throw tooMany("RATE_LIMITED", message, windowSeconds * 1000);
 }

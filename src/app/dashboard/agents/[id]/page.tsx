@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
+import { Copy, Pencil, Play } from "lucide-react";
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { copyTeamAction } from "../actions";
 import { RiskBadge, RISK_TEXT, SampleBadge } from "@/components/badges";
 import { RunList } from "@/components/run-list";
 import { MODE_TEXT } from "@/components/team-list";
+import { Button } from "@/components/ui/button";
+import { SubmitButton } from "@/components/ui/submit-button";
+import { ENGINE_RULES } from "@/lib/agents/ask";
 import { modelLabel } from "@/lib/agents/models";
 import { requireMember } from "@/lib/auth";
 import { RISK_LEVELS } from "@/lib/mcp/tools";
@@ -17,11 +23,11 @@ export default async function TeamPage({ params }: PageProps<"/dashboard/agents/
   if (!team) notFound();
   const [tools, runs] = await Promise.all([listTools(user), listRuns(user, { workflowId: id })]);
   const agents = team.orchestrationMode === "SINGLE_REACT"
-    ? [{ name: "Agent", job: "Thinks, calls a tool, reads the result, and repeats until it can answer.", prompt: team.executorPrompt, tools: true }]
+    ? [{ role: "EXECUTOR" as const, name: "Agent", job: "Thinks, calls a tool, reads the result, and repeats until it can answer.", prompt: team.executorPrompt, tools: true }]
     : [
-        { name: "Planner", job: "Writes a short plan. Calls no tools.", prompt: team.plannerPrompt, tools: false },
-        { name: "Executor", job: "Follows the plan with tools, one call at a time.", prompt: team.executorPrompt, tools: true },
-        { name: "Verifier", job: "Compares the answer with what the tools returned.", prompt: team.verifierPrompt, tools: false },
+        { role: "PLANNER" as const, name: "Planner", job: "Writes a short plan. Calls no tools.", prompt: team.plannerPrompt, tools: false },
+        { role: "EXECUTOR" as const, name: "Executor", job: "Follows the plan with tools, one call at a time.", prompt: team.executorPrompt, tools: true },
+        { role: "VERIFIER" as const, name: "Verifier", job: "Compares the answer with what the tools returned.", prompt: team.verifierPrompt, tools: false },
       ];
   const settings = [["Model", modelLabel(team.modelId)], ["Temperature", String(team.temperature)], ["Step limit", `${team.maxSteps} model turns`], ["Prompt version", team.promptVersion], ["Endpoint name", team.slug]] as const;
   return (
@@ -30,6 +36,11 @@ export default async function TeamPage({ params }: PageProps<"/dashboard/agents/
         {team.isSample && <SampleBadge />}
         <h1 className="mt-2 max-w-4xl text-3xl font-bold tracking-tight sm:text-4xl">{team.name}</h1>
         <p className="mt-3 max-w-2xl text-lg text-muted">{team.description}</p>
+        <div className="mt-5 flex flex-wrap gap-3">
+          <Button asChild><Link href={`/dashboard/playground?team=${team.id}`}><Play aria-hidden />Run this team</Link></Button>
+          {!team.isSample && <Button asChild variant="outline"><Link href={`/dashboard/agents/${team.id}/edit`}><Pencil aria-hidden />Edit</Link></Button>}
+          <form action={copyTeamAction.bind(null, team.id)}><SubmitButton variant="outline" pendingText="Copying"><Copy aria-hidden />{team.isSample ? "Copy it to make changes" : "Copy"}</SubmitButton></form>
+        </div>
         <dl className="mt-6 flex flex-wrap gap-x-10 gap-y-3 border-y py-4">{settings.map(([name, value]) => <div key={name}><dt className="text-sm text-muted">{name}</dt><dd className="num font-bold">{value}</dd></div>)}</dl>
       </div>
 
@@ -48,7 +59,7 @@ export default async function TeamPage({ params }: PageProps<"/dashboard/agents/
                   })}
                 </dl>
               )}
-              <details className="mt-4" open={agent.tools}><summary className="font-bold">Instructions</summary><p className="mt-3 max-w-3xl whitespace-pre-wrap">{agent.prompt}</p></details>
+              <details className="mt-4" open={agent.tools}><summary className="font-bold">Instructions</summary><p className="mt-3 max-w-3xl whitespace-pre-wrap">{agent.prompt}</p><p className="mt-3 max-w-3xl border-t pt-3 text-muted">Added by the engine, with today’s date: {ENGINE_RULES[agent.role]}</p></details>
             </li>
           ))}
         </ol>

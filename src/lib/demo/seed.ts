@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, eq, lt, or } from "drizzle-orm";
 import { configOf, SAMPLE_WORKFLOWS } from "../agents/samples";
 import { asServer, type Tx } from "../db/client";
-import { agentRuns, agentWorkflows, evalRuns, evalSuites, profiles, sandboxes } from "../db/schema";
+import { agentRuns, agentWorkflows, evalRuns, evalSuites, mcpTools, profiles, sandboxes } from "../db/schema";
 import { summarize } from "../evals/score";
 import { openSandbox } from "../sandbox/open";
 import { SAMPLE_EVALS, SAMPLE_SUITES } from "./evals";
@@ -39,6 +39,7 @@ export async function seedDemo({ userId, olderThanMinutes, now = new Date() }: {
 /** The samples start over. What a visitor made goes after a day. Samples are updated in place where visitors' runs point to them. */
 async function clearDemo(tx: Tx, userId: string, now: Date) {
   const yesterday = new Date(now.getTime() - DAY);
+  await tx.delete(mcpTools).where(and(eq(mcpTools.ownerId, userId), lt(mcpTools.createdAt, yesterday)));
   for (const table of [evalRuns, agentRuns, sandboxes, evalSuites, agentWorkflows]) {
     const old = lt(table.createdAt, yesterday);
     // Workflows and suites keep their row: deleting one would take a visitor's own runs of it along.
@@ -80,5 +81,5 @@ export async function addStarterTeams(tx: Tx, userId: string, now = new Date()) 
   const [first] = await tx.select({ id: agentWorkflows.id }).from(agentWorkflows).where(eq(agentWorkflows.ownerId, userId)).limit(1);
   if (first) return;
   for (const { slug, name, description, ...config } of SAMPLE_WORKFLOWS) await tx.insert(agentWorkflows).values({ ownerId: userId, slug, name, description, ...config, enabledTools: [...config.enabledTools], createdAt: now });
-  await openSandbox(tx, { id: crypto.randomUUID(), ownerId: userId, now });
+  await openSandbox(tx, { id: crypto.randomUUID(), ownerId: userId, isWorkbench: true, now });
 }

@@ -127,3 +127,14 @@ Module D: Versioned Production Webhook API
 - Sample runs are played by `src/lib/demo/recorder.ts`: the agents' words are written by hand, the tool calls really run. Everything shown from them says "Sample". Never present sample scores as measurements.
 - After changing `src/lib/demo/runs.ts`, run `npm test` and then `npm run preview`, which updates the traces on the landing page.
 - The yellow of `HoldingLine` means a person's decision and nothing else. Typeface: B612.
+- Engine (phase 2): `src/lib/agents`. `machine.ts` decides the next move from the messages alone and stays pure. `ask.ts` turns messages into model calls and knows no database. `engine.ts` is the only file that writes runs and steps: `startRun`, `answerCall`, `drive`. Evaluations and the API of phase 4 must use the same three.
+- Every write of a worker goes through `record()` after `holdLease()`, in one transaction with what the tool changed. Never call a model or another server inside a transaction.
+- `drive()` works as the person (`asUser`). It gets its model through `ModelSource`, so tests pass `actor([...])` from `test/support/model.ts`. Tests never call Gemini.
+- The risk of a tool is read from the database before every call. A HIGH call with arguments that cannot work is refused without a hold.
+- A run is always executed by a request. There is no background process: a page that finds a RUNNING run without a lease calls `/continue`.
+- Answering a sample makes the visitor's own copy (`ownCopy`), because samples are read-only.
+- `Message` may only get new optional fields: old runs are read forever. Signatures of a provider belong to the model that made them.
+- Users' addresses are fetched only through `safeFetch()` in `src/lib/mcp/safe-fetch.ts`. Never use plain `fetch` for them.
+- `/dashboard/mcp` works in the person's workbench (`is_workbench`), never in the shop of a run.
+- Client components get `RunView` and `StepView` (plain JSON). They must not import `src/lib/mcp/tools.ts` or `workspace.ts` except for types.
+- Limits for the demo are in `src/lib/agents/limits.ts`.

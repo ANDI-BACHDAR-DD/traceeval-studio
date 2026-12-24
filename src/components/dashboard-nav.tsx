@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
-const LINKS = [["Overview", "/dashboard"], ["Teams", "/dashboard/agents"], ["Runs", "/dashboard/traces"], ["Tools", "/dashboard/mcp"], ["Evaluations", "/dashboard/evals"]] as const;
+const LINKS = [["Overview", "/dashboard"], ["Playground", "/dashboard/playground"], ["Teams", "/dashboard/agents"], ["Runs", "/dashboard/traces"], ["Tools", "/dashboard/mcp"], ["Evaluations", "/dashboard/evals"]] as const;
 
 export function DashboardNav() {
   const path = usePathname();
