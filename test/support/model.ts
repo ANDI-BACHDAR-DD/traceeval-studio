@@ -2,9 +2,9 @@ import { APICallError, type LanguageModel } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 
 /** What the pretend model answers, one entry per turn. A number is an HTTP error of the provider. */
-export type Line = { plan: string[] } | { call: [name: string, args: unknown]; say?: string; also?: [string, unknown][] } | { say: string } | { verdict: "PASS" | "REVISE"; reason: string } | /** Structured output of any shape. */ { json: unknown } | number;
+export type Line = { plan: string[] } | { call: [name: string, args: unknown]; say?: string; also?: [string, unknown][] } | { say: string } | { verdict: "PASS" | "REVISE"; reason: string } | /** Structured output of any shape. */ { json: unknown } | /** The provider refuses, and names the limit. */ { quota: string } | number;
 
-const content = (line: Exclude<Line, number>, turn: number) => {
+const content = (line: Exclude<Line, number | { quota: string }>, turn: number) => {
   const text = (value: string) => [{ type: "text" as const, text: value }];
   if ("plan" in line) return text(JSON.stringify({ steps: line.plan }));
   if ("json" in line) return text(JSON.stringify(line.json));
@@ -27,6 +27,7 @@ export function actor(script: Line[], { onTurn }: { onTurn?: (turn: number) => P
       const line = script[turn];
       if (line === undefined) throw new Error(`The script has no line for turn ${turn + 1}`);
       if (typeof line === "number") throw new APICallError({ message: "secret quota detail", url: "x", requestBodyValues: {}, statusCode: line });
+      if (typeof line === "object" && "quota" in line) throw new APICallError({ message: "x", url: "x", requestBodyValues: {}, statusCode: 429, responseBody: JSON.stringify({ error: { details: [{ violations: [{ quotaId: line.quota }] }] } }) });
       return {
         content: content(line, turn), warnings: [],
         finishReason: { unified: "call" in (line as object) ? "tool-calls" as const : "stop" as const, raw: undefined },

@@ -81,6 +81,14 @@ describe("a run", () => {
   });
 });
 
+test("a used-up daily limit is no reason to wait, and the second model steps in", async () => {
+  const id = await start();
+  const model = actor([{ quota: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }, PLAN, { say: "Done." }, PASS]);
+  await drive(owner, id, { source: model.source });
+  expect((await view(id)).status).toBe("COMPLETED");
+  expect(new Set(model.asked.slice(0, 2).map((a) => a.modelId)).size).toBe(2);
+});
+
 test("line breaks that a model escaped twice are line breaks again, but only in letters", async () => {
   const id = await start();
   await drive(owner, id, { source: actor([PLAN, { call: ["draft_internal_note", { subject: "a\\nb", body: "Hi,\\n\\nBye" }] }, { say: "Saved." }, PASS]).source });

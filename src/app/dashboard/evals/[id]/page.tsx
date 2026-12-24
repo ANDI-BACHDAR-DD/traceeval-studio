@@ -96,7 +96,7 @@ export default async function SuitePage({ params, searchParams }: PageProps<"/da
             </form>
           )}
           <div className="mt-5">{rows.length ? <Comparison details before={{ promptVersion: label(before) }} after={{ promptVersion: label(after) }} rows={rows} /> : <p className="border-y py-6">These two runs have no case in common.</p>}</div>
-          <p className="mt-4 max-w-3xl text-sm text-muted">{leftOut > 0 && `${plural(leftOut, "case")} changed between the two runs and ${leftOut === 1 ? "is" : "are"} left out. `}Each case ran once, and models vary: a difference of one point can be chance. Run a version twice to see how much.{after.isSample && " Both are samples. Two runs of your own take their place here."}</p>
+          <p className="mt-4 max-w-3xl text-sm text-muted">{leftOut > 0 && `${plural(leftOut, "case")} changed between the two runs and ${leftOut === 1 ? "is" : "are"} left out. `}Each case ran once, and models vary: a difference of one point can be chance. Run a version twice to see how much.{before.judgeModelId !== after.judgeModelId && " These two had different judges, so look at the reasons rather than the scores."}{after.isSample && " Both are samples. Two runs of your own take their place here."}</p>
         </section>
       )}
 

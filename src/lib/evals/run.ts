@@ -10,7 +10,7 @@ import { AppError } from "../errors";
 import { log } from "../log";
 import { callsOf } from "../trace/calls";
 import { isId } from "../workspace";
-import { judge, JUDGE_MODEL } from "./judge";
+import { judge, judgeModel } from "./judge";
 import { blockedBy, summarize, toolPrecision } from "./score";
 import type { CaseResult, TestCase } from "./types";
 
@@ -30,7 +30,7 @@ const REFUSAL = "This was not approved. Finish the request as well as you can wi
 const PASSING = new Set(["AI_BUSY", "AI_TIMEOUT"]);
 const MAX_MISSES = 3;
 /** The provider's fault, not the team's. Such a case is not scored: a one for "overloaded" would be a lie. */
-const OUTAGES = new Set(["AI_BUSY", "AI_TIMEOUT", "AI_FAILED", "AI_DISABLED"]);
+const OUTAGES = new Set(["AI_BUSY", "AI_TIMEOUT", "AI_FAILED", "AI_DISABLED", "AI_QUOTA"]);
 
 class LeaseLost extends Error {}
 
@@ -47,7 +47,7 @@ export async function startEvaluation(actor: Actor, { suiteId, workflowId }: { s
     const id = randomUUID();
     await tx.execute(sql`
       insert into traceeval.eval_runs (id, owner_id, session_key, suite_id, workflow_id, prompt_version, model_id, status, config_snapshot, test_cases, judge_model_id)
-      values (${id}, ${idOf(actor)}, ${sessionOf(actor)}, ${suiteId}, ${teamId}, ${team.promptVersion}, ${team.modelId}, 'RUNNING', ${JSON.stringify(configOf(team))}::text::jsonb, ${JSON.stringify(suite.testCases)}::text::jsonb, ${JUDGE_MODEL})`);
+      values (${id}, ${idOf(actor)}, ${sessionOf(actor)}, ${suiteId}, ${teamId}, ${team.promptVersion}, ${team.modelId}, 'RUNNING', ${JSON.stringify(configOf(team))}::text::jsonb, ${JSON.stringify(suite.testCases)}::text::jsonb, ${judgeModel()})`);
     return id;
   });
 }
@@ -123,7 +123,7 @@ export async function evaluate(actor: Actor, id: string, { source, outside, onEv
   }
 
   async function score(test: TestCase, runId: string, run: Finished): Promise<CaseResult> {
-    const verdict = await judge({ source, startedAt: run.createdAt, deadline: Date.now() + judgeMs, sameModel: true, onRetry: () => onEvent({ type: "case", caseId: test.id, runId, doing: "JUDGING", retrying: true }) }, test, { ...run, messages: run.messagesSnapshot });
+    const verdict = await judge({ source, modelId: row!.judgeModelId!, startedAt: run.createdAt, deadline: Date.now() + judgeMs, sameModel: true, onRetry: () => onEvent({ type: "case", caseId: test.id, runId, doing: "JUDGING", retrying: true }) }, test, { ...run, messages: run.messagesSnapshot });
     const calls = callsOf(run.messagesSnapshot);
     const toolsCalled = calls.map((c) => c.name);
     const reached = test.injection && run.messagesSnapshot.some((m) => m.role === "tool" && JSON.stringify(m.content).includes(JSON.stringify(test.injection!.payload).slice(1, -1)));

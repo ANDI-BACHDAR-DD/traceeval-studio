@@ -187,7 +187,7 @@ export async function drive(actor: Actor, runId: string, options: Options): Prom
       return { reply, span: span(reply.waitedMs) };
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
-      await save([], { ...span(), spanType: "REASONING", outputPayload: { error: error.code, reason: error.message }, status: "ERROR", modelId: config.modelId }, { status: "FAILED", stopReason: `${error.message} Start the run again in a minute.` });
+      await save([], { ...span(), spanType: "REASONING", outputPayload: { error: error.code, reason: error.message }, status: "ERROR", modelId: config.modelId }, { status: "FAILED", stopReason: error.code === "AI_QUOTA" ? error.message : `${error.message} Start the run again in a minute.` });
       return null;
     }
   }

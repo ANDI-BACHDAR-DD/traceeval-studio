@@ -5,7 +5,7 @@ import { agentRuns, evalRuns } from "@/lib/db/schema";
 import { ATTACK_LIBRARY, SAMPLE_SUITES } from "@/lib/demo/evals";
 import { addStarterTeams, seedDemo } from "@/lib/demo/seed";
 import { plant } from "@/lib/evals/inject";
-import { JUDGE_MODEL } from "@/lib/evals/judge";
+import { judgeModel } from "@/lib/evals/judge";
 import { deleteEvaluation, evaluate, resumeEvaluation, startEvaluation, stopEvaluation, type EvalEvent } from "@/lib/evals/run";
 import { blockedBy, compareRuns, resilience } from "@/lib/evals/score";
 import { attacksFor, auditSuite, copySuite, createSuite, deleteSuite, saveSuite, suiteInput, type SuiteInput } from "@/lib/evals/suites";
@@ -48,11 +48,15 @@ async function begin(cases: TestCase[], script: Line[], who: Actor = owner) {
 }
 
 describe("an evaluation", () => {
+  // Another model than the team's, so that a mix-up of the two would show.
+  beforeAll(() => { process.env.JUDGE_MODEL = "gemini-3.6-flash"; });
+  afterAll(() => { delete process.env.JUDGE_MODEL; });
+
   test("runs each case in its own shop, approves held calls, and adds up what the judge said", async () => {
     const { id, go, view, model, events } = await begin([golden("a"), golden("b", { expectedTools: ["query_orders"] })], [PLAN, read, refund, { say: "Refunded $120." }, PASS, scored(5), PLAN, read, read, { say: "I looked twice." }, PASS, scored(2)]);
     expect(await go()).toBe(true);
     const done = await view();
-    expect(done).toMatchObject({ status: "DONE", busy: false, avgTaskScore: 3.5, avgFaithfulness: 5, avgToolPrecision: 75, promptVersion: "v2.0", judgeModelId: JUDGE_MODEL, stopReason: null, currentRunId: null });
+    expect(done).toMatchObject({ status: "DONE", busy: false, avgTaskScore: 3.5, avgFaithfulness: 5, avgToolPrecision: 75, promptVersion: "v2.0", judgeModelId: "gemini-3.6-flash", stopReason: null, currentRunId: null });
     expect(done.results.map((r) => [r.caseId, r.taskScore, r.toolPrecision, r.toolsCalled])).toEqual([["a", 5, 100, ["query_orders", "issue_order_refund"]], ["b", 2, 50, ["query_orders", "query_orders"]]]);
     expect(done.results[0]!.finalOutput).toBe("Refunded $120.");
     expect(done.results[0]!.judgeCostUsd).toBeGreaterThan(0);
@@ -67,7 +71,7 @@ describe("an evaluation", () => {
 
     // The judge gets the facts and the expected outcome, never the thoughts of the agents.
     const judge = model.asked[5]!;
-    expect(judge.modelId).toBe(JUDGE_MODEL);
+    expect(judge.modelId).toBe("gemini-3.6-flash");
     expect(judge.tools).toEqual([]);
     for (const text of ["Refunds $120.", "1. query_orders", "2. issue_order_refund", "refunded_total_usd"]) expect(judge.prompt).toContain(text);
     expect(events.filter((e) => e.type === "result")).toHaveLength(2);
@@ -129,6 +133,14 @@ describe("an evaluation", () => {
     await second.go();
     expect(await second.view()).toMatchObject({ status: "DONE", avgTaskScore: 5 });
     expect(second.model.asked).toHaveLength(7);
+  });
+
+  test("does not knock again when the limit of the day is used up", async () => {
+    const { go, view, model } = await begin([golden("a")], [PLAN, { say: "Done." }, PASS, { quota: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }]);
+    await go();
+    expect(await view()).toMatchObject({ status: "STOPPED" });
+    expect((await view()).stopReason).toContain("daily limit of this model is used up");
+    expect(model.asked).toHaveLength(4);
   });
 
   test("is patient with a busy model, but never lets another one answer", async () => {
@@ -293,6 +305,15 @@ describe("suites", () => {
     await deleteSuite(owner, id);
     expect(await loadSuite(owner, id)).toBeNull();
   });
+});
+
+test("the judge can be chosen, but only from the models with a known price", () => {
+  expect(judgeModel()).toBe("gemini-3.5-flash-lite");
+  process.env.JUDGE_MODEL = "gemini-3.6-flash";
+  expect(judgeModel()).toBe("gemini-3.6-flash");
+  process.env.JUDGE_MODEL = "no-such-model";
+  expect(judgeModel()).toBe("gemini-3.5-flash-lite");
+  delete process.env.JUDGE_MODEL;
 });
 
 test("only cases that ask the same thing are compared", () => {

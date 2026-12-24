@@ -42,16 +42,19 @@ export function toAppError(error: unknown): AppError {
   if (error instanceof AppError) return error;
   if (RetryError.isInstance(error)) return toAppError(error.lastError);
   if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return new AppError(504, "AI_TIMEOUT", "The model took too long to answer.");
+  // Waiting a minute does not help here, so it is worth telling apart.
+  if (APICallError.isInstance(error) && error.statusCode === 429 && quotaOf(error)?.includes("PerDay")) return new AppError(503, "AI_QUOTA", "The daily limit of this model is used up. Try again tomorrow.");
   if (APICallError.isInstance(error) && (error.statusCode === 429 || (error.statusCode ?? 0) >= 500)) return new AppError(503, "AI_BUSY", "The model is overloaded or its limit is reached.");
   if (NoObjectGeneratedError.isInstance(error) || NoOutputGeneratedError.isInstance(error)) return new AppError(502, "AI_BAD_OUTPUT", "The model did not return a readable answer.");
   log("error", "ai.failed", { error });
   return new AppError(502, "AI_FAILED", "The model could not answer.");
 }
 
+const quotaOf = (error: APICallError) => /"quotaId":\s*"([A-Za-z0-9_-]{1,120})"/.exec(error.responseBody ?? "")?.[1];
 /** What the log needs to tell an overloaded model from a used-up quota. The name of the quota is enough, the rest of the message stays out. */
 function upstream(error: unknown): { status?: number; quota?: string } {
   if (!APICallError.isInstance(error)) return {};
-  const quota = /"quotaId":\s*"([A-Za-z0-9_-]{1,120})"/.exec(error.responseBody ?? "")?.[1];
+  const quota = quotaOf(error);
   return { ...(error.statusCode && { status: error.statusCode }), ...(quota && { quota }) };
 }
 
@@ -72,7 +75,8 @@ async function patiently<T>({ source, config, deadline, onRetry, sameModel }: As
       return { ...(await ask(source(modelId), modelId, AbortSignal.timeout(Math.max(1, Math.min(ATTEMPT_MS, deadline - Date.now()))))), waitedMs };
     } catch (error) {
       failure = toAppError(error);
-      if (!PASSING.has(failure.code)) throw failure;
+      // The second model has a limit of its own.
+      if (!PASSING.has(failure.code) && (failure.code !== "AI_QUOTA" || sameModel)) throw failure;
       log("warn", "ai.retry", { reason: failure.code, ...upstream(error), modelId, attempt });
     }
   }

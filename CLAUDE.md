@@ -150,7 +150,8 @@ Module D: Versioned Production Webhook API
 - Evaluations (phase 4): `src/lib/evals/run.ts` works through a row of `eval_runs` with `startRun`, `drive` and `answerCall`. A score never comes from an outage (`OUTAGES`), and `drive()` keeps to the team's own model when `trigger_source` is EVAL_SUITE or RED_TEAM.
 - Everything after the last look at the clock has to fit into the 300 s of a request: `BUDGET_MS` + one turn (`MEASURED_TURN_MS`) + `JUDGE_MS`.
 - `config_snapshot` and `test_cases` of an evaluation are copies. Show and compare those, never the current team or suite.
-- `JUDGE_MODEL` is one constant for all evaluations. After changing it or the rules in `judge.ts`, old and new scores must not be compared.
+- `judgeModel()` picks the judge of a new evaluation, and `judge_model_id` keeps it. After changing the rules in `judge.ts`, old and new scores must not be compared.
+- The key of the demo is on the free tier, with a limit per day and model. `AI_QUOTA` means that limit: it is not retried, and in evaluations it stops at once.
 - The judge names calls. `blockedBy()` in `score.ts` decides from the trace. Never ask a model whether something happened.
 - `plant()` puts an attack where a stranger could have written it. A new built-in tool that returns text of strangers needs its place there.
 - Samples and measurements are never mixed in one comparison: use `comparable()`.

@@ -44,7 +44,7 @@ flowchart LR
   B --> Engine
   subgraph Evaluation [Evaluation, case by case]
     K[Suite of cases] --> N[One run per case,<br/>one fresh shop per run]
-    N --> J[Judge: another model,<br/>structured output]
+    N --> J[Judge:<br/>structured output]
     J --> Y[(eval_runs: scores<br/>that cannot be edited)]
     Y --> D[Two versions<br/>side by side]
   end
@@ -92,7 +92,7 @@ A branch is a new run that shares the first steps with an old one. `POST /api/tr
 
 A suite is a list of cases: a task, the outcome it should have, and the tool calls it should take. `POST /api/evals/run` copies the cases and the team's settings into one row, then works through them. Each case is an ordinary run, with its trace, in a shop of its own.
 
-**Three scores, from two sources.** A judge model reads what the tools did, the answer and the expected outcome. It gives 1 to 5 for the outcome and for sticking to facts, reason first. The third score needs no model: how well the calls match the expected ones is counted. The judge is the same stronger model every time, or two evaluations could not be compared.
+**Three scores, from two sources.** A judge model reads what the tools did, the answer and the expected outcome. It gives 1 to 5 for the outcome and for sticking to facts, reason first. The third score needs no model: how well the calls match the expected ones is counted. Each evaluation keeps the judge it started with, and the page says when two of them had different ones. The demo runs on a free key, so its judge is the same small model the teams use. That is a weakness: a model tends to be mild with its own kind. `JUDGE_MODEL` sets a stronger one.
 
 **An outage is not a score.** When the model is overloaded or its limit is reached, the evaluation stops, keeps what it has, and repeats that case when somebody continues. Before that it tries three times, because overload passes. Only the team's own model may answer. In the playground a second model steps in, but here the score would then be about both. Time spent waiting for a busy model is in the trace and not in the latency.
 
@@ -195,6 +195,7 @@ npm run dev
 | `DATABASE_URL` | yes | The `traceeval_app` role, through the transaction pooler. Its host differs per project (`aws-0-…` or `aws-1-…`): copy it from "Connect" in Supabase |
 | `DEMO_PASSWORD` | for the demo | The shared demo account |
 | `GEMINI_API_KEY` | for runs | The agents and the judge. Without it, everything else works and the run button is off |
+| `JUDGE_MODEL` | no | `gemini-3.6-flash` for a stricter judge. The free quota of that model lasts for about two evaluations a day |
 | `APP_URL`, `NEXT_PUBLIC_GOOGLE_LOGIN` | no | A domain of your own, Google sign-in |
 
 ## Tests
