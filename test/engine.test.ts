@@ -81,6 +81,12 @@ describe("a run", () => {
   });
 });
 
+test("line breaks that a model escaped twice are line breaks again, but only in letters", async () => {
+  const id = await start();
+  await drive(owner, id, { source: actor([PLAN, { call: ["draft_internal_note", { subject: "a\\nb", body: "Hi,\\n\\nBye" }] }, { say: "Saved." }, PASS]).source });
+  expect((await view(id)).trace.find((s) => s.toolName === "draft_internal_note")!.inputPayload).toEqual({ subject: "a\\nb", body: "Hi,\n\nBye" });
+});
+
 describe("a person's answer", () => {
   test("with other arguments runs the changed call, and the agent is told", async () => {
     const { id, callId, model, resume } = await held([{ say: "Half was refunded." }, PASS]);

@@ -48,6 +48,13 @@ export function toAppError(error: unknown): AppError {
   return new AppError(502, "AI_FAILED", "The model could not answer.");
 }
 
+/** What the log needs to tell an overloaded model from a used-up quota. The name of the quota is enough, the rest of the message stays out. */
+function upstream(error: unknown): { status?: number; quota?: string } {
+  if (!APICallError.isInstance(error)) return {};
+  const quota = /"quotaId":\s*"([A-Za-z0-9_-]{1,120})"/.exec(error.responseBody ?? "")?.[1];
+  return { ...(error.statusCode && { status: error.statusCode }), ...(quota && { quota }) };
+}
+
 /** One answer, with patience: a busy, slow or garbled model gets another try, in turns with the second model. */
 async function patiently<T>({ source, config, deadline, onRetry, sameModel }: Asking, ask: (model: LanguageModel, modelId: string, signal: AbortSignal) => Promise<Omit<Reply<T>, "waitedMs">>): Promise<Reply<T>> {
   const ids = [config.modelId, sameModel ? config.modelId : (FALLBACK[config.modelId] ?? config.modelId)];
@@ -66,7 +73,7 @@ async function patiently<T>({ source, config, deadline, onRetry, sameModel }: As
     } catch (error) {
       failure = toAppError(error);
       if (!PASSING.has(failure.code)) throw failure;
-      log("warn", "ai.retry", { reason: failure.code, modelId, attempt });
+      log("warn", "ai.retry", { reason: failure.code, ...upstream(error), modelId, attempt });
     }
   }
   throw failure;
@@ -108,6 +115,11 @@ export const evidence = (messages: Message[], numbered = false): string =>
     return [`${call} returned ${JSON.stringify(result)}${changed ? `. A person changed the arguments from ${JSON.stringify(args)} before approving it.` : ""}`];
   }).join("\n");
 
+/** Gemini sometimes escapes the line breaks of a letter twice, and the customer would read "\\n\\n". Only in letters: elsewhere a backslash can be meant. */
+const PROSE = new Set(["body", "text"]);
+const unescaped = (args: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(args).map(([key, value]) => [key, PROSE.has(key) && typeof value === "string" && !value.includes("\n") ? value.replaceAll("\\n", "\n") : value]));
+
 export type Act = { text: string; toolCall?: Omit<ToolCall, "id">; signature?: string; /** Calls beyond the first, which were not taken up. */ ignored: string[] };
 export async function askExecutor(asking: TeamAsking, messages: Message[], tools: OfferedTool[]): Promise<Reply<Act>> {
   // No execute functions: the SDK only passes on what the model wants. Running it is for the engine to decide.
@@ -122,7 +134,7 @@ export async function askExecutor(asking: TeamAsking, messages: Message[], tools
     if (!call && !text) throw new AppError(502, "AI_BAD_OUTPUT", "The model returned an empty answer.");
     const signature = call?.providerMetadata?.google?.thoughtSignature;
     // A model can send anything as arguments. Only an object can be checked against a tool.
-    const args = call?.input && typeof call.input === "object" && !Array.isArray(call.input) ? cleanJson(call.input as Record<string, unknown>) : {};
+    const args = call?.input && typeof call.input === "object" && !Array.isArray(call.input) ? unescaped(cleanJson(call.input as Record<string, unknown>)) : {};
     return {
       value: { text, ignored: rest.map((c) => c.toolName), ...(call && { toolCall: { name: cleanText(call.toolName, 80), args } }), ...(typeof signature === "string" && { signature }) },
       modelId, ...used(result.usage),

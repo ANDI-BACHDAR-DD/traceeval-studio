@@ -115,7 +115,7 @@ describe("an evaluation", () => {
   });
 
   test("asks a busy judge three times before it stops, and does not run the case again", async () => {
-    const { id, go, view, model, events } = await begin([golden("a")], [PLAN, { say: "Done." }, PASS, 503, 503, scored(4)]);
+    const { id, view, model, events } = await begin([golden("a")], [PLAN, { say: "Done." }, PASS, 503, 503, scored(4)]);
     const patient = (source = model.source) => evaluate(owner, id, { source, judgeMs: 1, onEvent: (e) => events.push(e) });
     await patient();
     expect(await view()).toMatchObject({ status: "DONE", avgTaskScore: 4 });
