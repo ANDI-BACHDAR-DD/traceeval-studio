@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, eq, lt, or } from "drizzle-orm";
 import { configOf, SAMPLE_WORKFLOWS } from "../agents/samples";
 import { asServer, type Tx } from "../db/client";
-import { agentRuns, agentWorkflows, evalRuns, evalSuites, mcpTools, profiles, sandboxes } from "../db/schema";
+import { agentRuns, agentWorkflows, apiKeys, evalRuns, evalSuites, mcpTools, profiles, sandboxes } from "../db/schema";
 import { summarize } from "../evals/score";
 import { openSandbox } from "../sandbox/open";
 import { SAMPLE_EVALS, SAMPLE_SUITES } from "./evals";
@@ -40,6 +40,7 @@ export async function seedDemo({ userId, olderThanMinutes, now = new Date() }: {
 async function clearDemo(tx: Tx, userId: string, now: Date) {
   const yesterday = new Date(now.getTime() - DAY);
   await tx.delete(mcpTools).where(and(eq(mcpTools.ownerId, userId), lt(mcpTools.createdAt, yesterday)));
+  await tx.delete(apiKeys).where(and(eq(apiKeys.ownerId, userId), lt(apiKeys.createdAt, yesterday)));
   for (const table of [evalRuns, agentRuns, sandboxes, evalSuites, agentWorkflows]) {
     const old = lt(table.createdAt, yesterday);
     // Workflows and suites keep their row: deleting one would take a visitor's own runs of it along.
@@ -72,14 +73,21 @@ async function build(tx: Tx, userId: string, now: Date) {
   }
   await tx.insert(evalRuns).values(SAMPLE_EVALS.map(({ suite, promptVersion, modelId, daysAgo, results }) => ({
     id: id("eval", `${suite}:${promptVersion}`), ownerId: userId, suiteId: id("suite", suite), workflowId: id("workflow", SAMPLE_SUITES.find((s) => s.key === suite)!.workflow),
-    promptVersion, modelId, ...summarize(results), resultsBreakdown: results, isSample: true, createdAt: ago(daysAgo * 24 * 60),
+    promptVersion, modelId, ...summarize(results), resultsBreakdown: results, testCases: SAMPLE_SUITES.find((s) => s.key === suite)!.cases, isSample: true, createdAt: ago(daysAgo * 24 * 60),
   })));
 }
 
-/** For a new account: the three teams to start from, as the person's own, and a shop to try them on. */
+/** For a new account: the three teams to start from, as the person's own, their suites, and a shop to try them on. */
 export async function addStarterTeams(tx: Tx, userId: string, now = new Date()) {
   const [first] = await tx.select({ id: agentWorkflows.id }).from(agentWorkflows).where(eq(agentWorkflows.ownerId, userId)).limit(1);
   if (first) return;
-  for (const { slug, name, description, ...config } of SAMPLE_WORKFLOWS) await tx.insert(agentWorkflows).values({ ownerId: userId, slug, name, description, ...config, enabledTools: [...config.enabledTools], createdAt: now });
+  const teams = new Map<string, string>();
+  for (const { slug, name, description, ...config } of SAMPLE_WORKFLOWS) {
+    const id = crypto.randomUUID();
+    await tx.insert(agentWorkflows).values({ id, ownerId: userId, slug, name, description, ...config, enabledTools: [...config.enabledTools], createdAt: now });
+    teams.set(slug, id);
+  }
+  // Without scores: those of the demo are samples, and this account's own come from running them.
+  for (const [i, { key: _, workflow, cases, ...suite }] of SAMPLE_SUITES.entries()) await tx.insert(evalSuites).values({ ownerId: userId, workflowId: teams.get(workflow)!, ...suite, testCases: cases, createdAt: new Date(now.getTime() - i) });
   await openSandbox(tx, { id: crypto.randomUUID(), ownerId: userId, isWorkbench: true, now });
 }

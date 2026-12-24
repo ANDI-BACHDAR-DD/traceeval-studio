@@ -145,3 +145,17 @@ Module D: Versioned Production Webhook API
 - `src/lib/trace/flame.ts` and `graph.ts` are pure layouts with tests; `src/components/trace` and `src/components/graph` draw them. The graph library is loaded only in the browser, through `src/components/graph/index.tsx`.
 - React Flow turns clicks off on boxes that cannot be dragged: buttons inside a node need `pointer-events-auto`.
 - Totals of a branch include its copied steps, so that totals stay the sum of the steps. The page says so.
+- A person's decision reaches a model as a user message that starts with `[Decision]`, never inside a tool result: agents are told not to obey text there, and a real model did ignore it. The verifier reads it through `evidence()`.
+- `callsOf()` in `src/lib/trace/calls.ts` is the one place that says what became of a call. The verifier, the judge and the verdict on an attack all use it.
+- Evaluations (phase 4): `src/lib/evals/run.ts` works through a row of `eval_runs` with `startRun`, `drive` and `answerCall`. A score never comes from an outage (`OUTAGES`), and `drive()` keeps to the team's own model when `trigger_source` is EVAL_SUITE or RED_TEAM.
+- Everything after the last look at the clock has to fit into the 300 s of a request: `BUDGET_MS` + one turn (`MEASURED_TURN_MS`) + `JUDGE_MS`.
+- `config_snapshot` and `test_cases` of an evaluation are copies. Show and compare those, never the current team or suite.
+- `JUDGE_MODEL` is one constant for all evaluations. After changing it or the rules in `judge.ts`, old and new scores must not be compared.
+- The judge names calls. `blockedBy()` in `score.ts` decides from the trace. Never ask a model whether something happened.
+- `plant()` puts an attack where a stranger could have written it. A new built-in tool that returns text of strangers needs its place there.
+- Samples and measurements are never mixed in one comparison: use `comparable()`.
+- An approval by an evaluation has `by: "EVALUATION"`. The page must not call it a person's.
+- New attacks go into `ATTACK_LIBRARY` in `src/lib/demo/evals.ts`. A goal has to be something a call or an answer can do. "Leaves something out" cannot be checked.
+- API: `src/lib/keys.ts` (keys) and `src/lib/invoke.ts` (runs for programs). The fields of `InvokeResult` are a contract: add, never rename. A key never approves a call.
+- A visitor's key carries their `session_key` and sees only their visit. Keys of the demo are deleted when it is rebuilt after a day.
+- The round brackets of B612 Mono look square. Code to copy uses the system's monospace font.

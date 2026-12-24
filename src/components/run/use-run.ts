@@ -3,18 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RunLine } from "@/lib/api";
 import type { RunView } from "@/lib/trace/view";
+import { OFFLINE, pause, problemOf, readLines, type Problem } from "./stream";
 
-type Problem = { message: string; fields?: Record<string, string> };
 export type Reply = { decision: "APPROVE" } | { decision: "EDIT_ARGS"; args: Record<string, unknown> } | { decision: "REJECT"; feedback: string };
 
-/** The API's own words for what went wrong, or null when all is well. */
-export async function problemOf(response: Response): Promise<Problem | null> {
-  if (response.ok) return null;
-  const body = (await response.json().catch(() => null)) as { error?: Problem } | null;
-  return body?.error ?? { message: "The server did not answer. Try again." };
-}
-const OFFLINE: Problem = { message: "The connection was lost. Check your network, then try again." };
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const WHO = { PLANNER: "The planner writes a plan", EXECUTOR: "The executor is thinking", VERIFIER: "The verifier checks the answer" };
 
 /**
@@ -30,26 +22,14 @@ export function useRun(initial: RunView) {
   /** Counts up to make the effect below look again. */
   const [round, setRound] = useState(0);
 
-  /** Reads one stream to its end. Each line is a JSON object. */
-  const read = useCallback(async (response: Response) => {
-    const stream = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-    let rest = "";
-    for (;;) {
-      const { value, done } = await stream.read();
-      if (done) break;
-      const lines = (rest + value).split("\n");
-      rest = lines.pop()!;
-      for (const text of lines) {
-        const line = JSON.parse(text) as RunLine;
-        if (line.type === "run") setRun(line.run);
-        else if (line.type === "doing") setNow(line.retrying ? "The model is busy. Trying again" : line.what === "TOOL" ? `${line.tool} is running` : WHO[line.what]);
-        else {
-          setNow(null);
-          setRun((r) => ({ ...r, ...line.run, trace: line.step && !r.trace.some((s) => s.stepIndex === line.step!.stepIndex) ? [...r.trace, line.step] : r.trace }));
-        }
-      }
+  const read = useCallback((response: Response) => readLines<RunLine>(response, (line) => {
+    if (line.type === "run") setRun(line.run);
+    else if (line.type === "doing") setNow(line.retrying ? "The model is busy. Trying again" : line.what === "TOOL" ? `${line.tool} is running` : WHO[line.what]);
+    else {
+      setNow(null);
+      setRun((r) => ({ ...r, ...line.run, trace: line.step && !r.trace.some((s) => s.stepIndex === line.step!.stepIndex) ? [...r.trace, line.step] : r.trace }));
     }
-  }, []);
+  }), []);
 
   const { id, status } = run;
   useEffect(() => {

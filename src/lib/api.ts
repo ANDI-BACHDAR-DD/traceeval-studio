@@ -4,10 +4,11 @@ import { currentUser, type User } from "./auth";
 import { drive, type EngineEvent } from "./agents/engine";
 import { gemini } from "./agents/gemini";
 import { AppError } from "./errors";
+import { evaluate, type EvalEvent } from "./evals/run";
 import { log } from "./log";
 import { callOutside } from "./mcp/outside";
 import type { RunView } from "./trace/view";
-import { viewRun } from "./workspace";
+import { viewEvaluation, viewRun, type EvalView } from "./workspace";
 
 type Handler<C> = (request: Request, context: C, user: User) => Promise<Response>;
 
@@ -21,11 +22,16 @@ export const forMembers = <C>(handler: Handler<C>) => async (request: Request, c
     if (!user) throw new AppError(401, "SIGNED_OUT", "Your session has ended. Log in again.");
     return await handler(request, context, user);
   } catch (error) {
-    if (!(error instanceof AppError)) log("error", "api.failed", { path: new URL(request.url).pathname, error });
-    const shown = error instanceof AppError ? error : new AppError(500, "INTERNAL", "Something went wrong on our side. Try again.");
-    return Response.json({ error: { code: shown.code, message: shown.message, ...(shown.extra.fields && { fields: shown.extra.fields }) } }, { status: shown.status, headers: { "Cache-Control": "no-store", ...shown.extra.headers } });
+    return problem(request, error);
   }
 };
+
+/** What went wrong as JSON. Only messages written for the caller get out. */
+export function problem(request: Request, error: unknown): Response {
+  if (!(error instanceof AppError)) log("error", "api.failed", { path: new URL(request.url).pathname, error });
+  const shown = error instanceof AppError ? error : new AppError(500, "INTERNAL", "Something went wrong on our side. Try again.");
+  return Response.json({ error: { code: shown.code, message: shown.message, ...(shown.extra.fields && { fields: shown.extra.fields }) } }, { status: shown.status, headers: { "Cache-Control": "no-store", ...shown.extra.headers } });
+}
 
 export async function readJson(request: Request): Promise<unknown> {
   const text = await request.text();
@@ -39,38 +45,51 @@ export async function readJson(request: Request): Promise<unknown> {
 
 /** One JSON object per line. The first and the last line carry the whole run, the ones between only what is new. */
 export type RunLine = EngineEvent | { type: "run"; run: RunView };
+export type EvalLine = EvalEvent | { type: "evaluation"; evaluation: EvalView };
 
 /**
- * Works on a run and reports each step as it is saved. The work does not depend on the reader: closing the tab ends the
- * stream, and the run goes on.
+ * Does some work and reports on it line by line. The work does not depend on the reader: closing the tab ends the stream,
+ * and the work goes on.
  */
-export function streamRun(user: User, runId: string): Response {
+function streamLines<L>(work: (send: (line: L) => void) => Promise<void>, about: Record<string, string>): Response {
   const encoder = new TextEncoder();
   let reader: ReadableStreamDefaultController<Uint8Array> | null = null;
-  const send = (line: RunLine) => {
+  const send = (line: L) => {
     try {
       reader?.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
     } catch {
       reader = null;
     }
   };
-  const sendRun = async () => { const run = await viewRun(user, runId); if (run) send({ type: "run", run }); };
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       reader = controller;
-      const work = (async () => {
+      const working = (async () => {
         try {
-          await sendRun();
-          await drive(user, runId, { source: gemini, outside: callOutside(), onEvent: send });
-          await sendRun();
+          await work(send);
         } catch (error) {
-          log("error", "stream.failed", { runId, error });
+          log("error", "stream.failed", { ...about, error });
         }
         try { reader?.close(); } catch { /* the reader left */ }
       })();
-      after(() => work);
+      after(() => working);
     },
     cancel() { reader = null; },
   });
   return new Response(body, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" } });
 }
+
+export const streamRun = (user: User, runId: string) =>
+  streamLines<RunLine>(async (send) => {
+    const sendRun = async () => { const run = await viewRun(user, runId); if (run) send({ type: "run", run }); };
+    await sendRun();
+    await drive(user, runId, { source: gemini, outside: callOutside(), onEvent: send });
+    await sendRun();
+  }, { runId });
+
+export const streamEvaluation = (user: User, id: string) =>
+  streamLines<EvalLine>(async (send) => {
+    const sendAll = async () => { const evaluation = await viewEvaluation(user, id); if (evaluation) send({ type: "evaluation", evaluation }); };
+    await evaluate(user, id, { source: gemini, outside: callOutside(), onEvent: send });
+    await sendAll();
+  }, { evaluation: id });

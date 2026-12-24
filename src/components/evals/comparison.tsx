@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, Minus } from "lucide-react";
 import type { compareRuns, Verdict } from "@/lib/evals/score";
 import { Fragment } from "react";
 import { cn, formatMs, formatUsd } from "@/lib/utils";
+import { Score } from "./case-results";
 
 type Row = ReturnType<typeof compareRuns>[number];
 type Run = { promptVersion: string };
@@ -9,11 +10,6 @@ type Run = { promptVersion: string };
 const VERDICT: Record<Verdict, { text: string; icon: typeof ArrowUp; className: string }> = {
   BETTER: { text: "Better", icon: ArrowUp, className: "text-ok" }, WORSE: { text: "Worse", icon: ArrowDown, className: "text-danger" }, SAME: { text: "Same", icon: Minus, className: "text-muted" },
 };
-
-/** Five squares, because a score from 1 to 5 is a count and not a position on a line. */
-const Score = ({ value }: { value: number }) => (
-  <span className="inline-flex items-center gap-2 whitespace-nowrap"><span aria-hidden className="flex gap-0.5 max-sm:hidden">{[1, 2, 3, 4, 5].map((i) => <span key={i} className={cn("size-2.5 rounded-[1px]", i <= value ? (value <= 2 ? "bg-danger" : "bg-model") : "bg-line")} />)}</span>{value}</span>
-);
 
 /** Two versions of a team on the same cases. With `details`, each row also has the judge's reasons, time and cost. */
 export function Comparison({ before, after, rows, details }: { before: Run; after: Run; rows: Row[]; details?: boolean }) {

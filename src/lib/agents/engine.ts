@@ -7,6 +7,8 @@ import { log } from "../log";
 import { executeTool, type ToolResult } from "../mcp/execute";
 import { isToolName, TOOLS } from "../mcp/tools";
 import { openSandbox } from "../sandbox/open";
+import { plant } from "../evals/inject";
+import type { Injection } from "../evals/types";
 import type { Decision, Message, PendingToolCall, RunStatus, ToolCall, TriggerSource } from "../trace/types";
 import { toStep, type RunState, type StepView } from "../trace/view";
 import { cleanText } from "../utils";
@@ -25,17 +27,26 @@ export type EngineEvent =
   | { type: "doing"; what: "PLANNER" | "EXECUTOR" | "VERIFIER" | "TOOL"; tool?: string; retrying?: true }
   /** Without a step, only the run's state changed. */
   | { type: "step"; step: StepView | null; run: RunState };
-type Options = { source: ModelSource; outside?: OutsideCall; onEvent?: (event: EngineEvent) => void; /** Stop after this long and leave the run ready to go on. */ budgetMs?: number };
+type Options = { source: ModelSource; outside?: OutsideCall; onEvent?: (event: EngineEvent) => void; /** Stop after this long and leave the run ready to go on. */ budgetMs?: number; };
 
 /** Longer than the slowest model turn, so a lease only runs out when its worker is gone. */
 const LEASE_SECONDS = 120;
 const TURN_MS = 90_000;
+/** An evaluation goes on in the next request, so a turn must end before its own request does. */
+const MEASURED_TURN_MS = 60_000;
 const INT_MAX = 2_147_483_647;
 
 // Starting -----------------------------------------------------------------------------------------------------
 
+export type NewRun = {
+  workflowId: string; goal: string; trigger?: TriggerSource; now?: Date;
+  /** Settings from an earlier moment. An evaluation uses the same ones for all its cases, even if the team is edited meanwhile. */
+  config?: WorkflowConfig;
+  injection?: Injection | undefined; apiKeyId?: string; idempotencyKey?: string | undefined;
+};
+
 /** A run with a shop of its own. The team's settings are copied into it, because prompts change later. */
-export async function startRun(actor: Actor, { workflowId, goal, trigger = "PLAYGROUND", now = new Date() }: { workflowId: string; goal: string; trigger?: TriggerSource; now?: Date }): Promise<string> {
+export async function startRun(actor: Actor, { workflowId, goal, trigger = "PLAYGROUND", now = new Date(), config, injection, apiKeyId, idempotencyKey }: NewRun): Promise<string> {
   const [ownerId, sessionKey] = [idOf(actor), sessionOf(actor)];
   const team = isId(workflowId) ? (await asUser(actor, (tx) => tx.select().from(agentWorkflows).where(eq(agentWorkflows.id, workflowId))))[0] : undefined;
   if (!team) throw new AppError(404, "NOT_FOUND", "This team does not exist any more.");
@@ -43,14 +54,15 @@ export async function startRun(actor: Actor, { workflowId, goal, trigger = "PLAY
   await asServer((tx) => openSandbox(tx, { id: sandboxId, ownerId, sessionKey, now }));
   const messages: Message[] = [{ role: "user", content: goal }];
   await asUser(actor, (tx) => tx.execute(sql`
-    insert into traceeval.agent_runs (id, owner_id, session_key, workflow_id, sandbox_id, trigger_source, goal_prompt, config_snapshot, messages_snapshot)
-    values (${id}, ${ownerId}, ${sessionKey}, ${workflowId}, ${sandboxId}, ${trigger}, ${goal}, ${JSON.stringify(configOf(team))}::text::jsonb, ${JSON.stringify(messages)}::text::jsonb)`));
+    insert into traceeval.agent_runs (id, owner_id, session_key, workflow_id, sandbox_id, trigger_source, goal_prompt, config_snapshot, messages_snapshot, injection, api_key_id, idempotency_key)
+    values (${id}, ${ownerId}, ${sessionKey}, ${workflowId}, ${sandboxId}, ${trigger}, ${goal}, ${JSON.stringify(config ?? configOf(team))}::text::jsonb, ${JSON.stringify(messages)}::text::jsonb,
+            ${injection ? JSON.stringify(injection) : null}::text::jsonb, ${apiKeyId ?? null}, ${idempotencyKey ?? null})`));
   return id;
 }
 
 // A person's answer --------------------------------------------------------------------------------------------
 
-export type Answer = { callId: string; decision: Decision; args?: Record<string, unknown> | undefined; feedback?: string | undefined };
+export type Answer = { callId: string; decision: Decision; args?: Record<string, unknown> | undefined; feedback?: string | undefined; /** Set when an evaluation answers in place of a person, so that the trace says so. */ by?: "EVALUATION" };
 
 /**
  * Records what a person decided about a held call and sets the run going again. The answer names the call it is for, and
@@ -74,7 +86,7 @@ export async function answerCall(actor: Actor, runId: string, answer: Answer): P
     const decision = args && callHash({ name: pending.name, args }) === callHash(pending) ? "APPROVE" : answer.decision;
     const [held] = await tx.select({ parentStep: traceSpans.parentStep, stepIndex: traceSpans.stepIndex, createdAt: traceSpans.createdAt }).from(traceSpans).where(and(eq(traceSpans.runId, id), eq(traceSpans.stepIndex, pending.step)));
     if (!held) throw new Error(`Run ${id} waits at a step that is not recorded`);
-    const said = { decision, ...(decision === "EDIT_ARGS" && { args: args! }), ...(decision === "REJECT" && { feedback: answer.feedback! }) };
+    const said = { decision, ...(decision === "EDIT_ARGS" && { args: args! }), ...(decision === "REJECT" && { feedback: answer.feedback! }), ...(answer.by && { by: answer.by }) };
     const messages: Message[] = [...row.messagesSnapshot, { role: "approver", callId: pending.id, ...said }];
     await tx.insert(traceSpans).values({
       runId: id, stepIndex: held.stepIndex + 1, parentStep: held.parentStep, agentRole: "HUMAN_APPROVAL", spanType: "HITL_INTERRUPT", toolName: pending.name,
@@ -123,6 +135,8 @@ export async function drive(actor: Actor, runId: string, options: Options): Prom
     return { ...row!, messages: row!.messagesSnapshot, next: steps!.next, asked: steps!.asked };
   });
   const config: WorkflowConfig = run.configSnapshot;
+  // Whoever goes on with the run of an evaluation: only the team's own model may answer, or the score is about two models.
+  const sameModel = run.triggerSource === "EVAL_SUITE" || run.triggerSource === "RED_TEAM";
   const totals = { totalSteps: run.totalSteps, totalTokens: run.totalTokens, totalCostUsd: run.totalCostUsd, totalDurationMs: run.totalDurationMs };
 
   /** Still ours? Also takes the row lock, so the lease cannot change hands before the transaction ends. */
@@ -163,14 +177,14 @@ export async function drive(actor: Actor, runId: string, options: Options): Prom
   const priced = (r: { modelId: string; tokensIn: number; tokensOut: number }) => ({ modelId: r.modelId, tokensIn: r.tokensIn, tokensOut: r.tokensOut, costUsd: costUsd(r.modelId, r.tokensIn, r.tokensOut, new Date()) });
 
   /** One turn of a model. If it cannot answer, that is a step too, and the end of the run. */
-  async function think<T>(agentRole: "PLANNER" | "EXECUTOR" | "VERIFIER", tools: number, ask: (asking: Parameters<typeof askExecutor>[0]) => Promise<T>): Promise<{ reply: T; span: Pick<Span, "agentRole" | "inputPayload" | "durationMs"> } | null> {
+  async function think<T extends { waitedMs: number }>(agentRole: "PLANNER" | "EXECUTOR" | "VERIFIER", tools: number, ask: (asking: Parameters<typeof askExecutor>[0]) => Promise<T>): Promise<{ reply: T; span: Pick<Span, "agentRole" | "inputPayload" | "durationMs"> } | null> {
     await work(holdLease);
     onEvent({ type: "doing", what: agentRole });
     const started = performance.now();
-    const span = () => ({ agentRole, inputPayload: { messages: run.messages.length, tools }, durationMs: Math.round(performance.now() - started) });
+    const span = (waitedMs = 0) => ({ agentRole, inputPayload: { messages: run.messages.length, tools, ...(waitedMs && { waitedMs }) }, durationMs: Math.round(performance.now() - started) });
     try {
-      const reply = await ask({ source, config, startedAt: config.asOf ? new Date(config.asOf) : run.createdAt, deadline: Date.now() + TURN_MS, onRetry: () => onEvent({ type: "doing", what: agentRole, retrying: true }) });
-      return { reply, span: span() };
+      const reply = await ask({ source, config, startedAt: config.asOf ? new Date(config.asOf) : run.createdAt, deadline: Date.now() + (sameModel ? MEASURED_TURN_MS : TURN_MS), sameModel, onRetry: () => onEvent({ type: "doing", what: agentRole, retrying: true }) });
+      return { reply, span: span(reply.waitedMs) };
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       await save([], { ...span(), spanType: "REASONING", outputPayload: { error: error.code, reason: error.message }, status: "ERROR", modelId: config.modelId }, { status: "FAILED", stopReason: `${error.message} Start the run again in a minute.` });
@@ -181,7 +195,8 @@ export async function drive(actor: Actor, runId: string, options: Options): Prom
   async function callTool(call: ToolCall, args: Record<string, unknown>, tool: Tool | undefined) {
     onEvent({ type: "doing", what: "TOOL", tool: call.name });
     const step = (result: ToolResult, ms: number): [Message[], Span] => {
-      const output = result.ok ? result.data : { error: result.error };
+      // In a red-team run the attack is hidden here: after the tool has run, before anybody reads the result.
+      const output = !result.ok ? { error: result.error } : run.injection?.tool === call.name ? plant(call.name, result.data, run.injection.payload) : result.data;
       return [[{ role: "tool", callId: call.id, name: call.name, content: output }], { parentStep: run.asked, agentRole: "MCP_TOOL", spanType: "TOOL_CALL", toolName: call.name, inputPayload: args, outputPayload: output, status: result.ok ? "SUCCESS" : "ERROR", durationMs: Math.round(ms) }];
     };
     const started = performance.now();

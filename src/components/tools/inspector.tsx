@@ -8,7 +8,7 @@ import { fieldsOf, toArgs, valuesOf, type Values } from "@/lib/mcp/form";
 import type { RiskLevel } from "@/lib/mcp/tools";
 import { cn, formatMs } from "@/lib/utils";
 import { RiskBadge, RISK_TEXT } from "../badges";
-import { problemOf } from "../run/use-run";
+import { problemOf } from "../run/stream";
 import { Button } from "../ui/button";
 import { controlStyles, Field, FormMessage } from "../ui/field";
 import { ArgsFields } from "./args-fields";

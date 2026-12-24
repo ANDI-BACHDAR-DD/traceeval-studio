@@ -80,7 +80,7 @@ export default function HomePage() {
           <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
             <h2 className="max-w-3xl text-3xl font-bold tracking-tight">Is the new prompt better? Look at each case</h2>
             <p className="mt-4 max-w-2xl text-muted">Eight cases, one for each rule of a refund policy, answered by two versions of the same team. An average hides that version 2 also broke something. These scores are sample data that show how a comparison reads.</p>
-            <div className="mt-8"><Comparison before={v1!} after={v2!} rows={compareRuns(suite.cases, v1!.results, v2!.results)} /></div>
+            <div className="mt-8"><Comparison before={v1!} after={v2!} rows={compareRuns({ cases: suite.cases, results: v1!.results }, { cases: suite.cases, results: v2!.results })} /></div>
           </div>
         </section>
 
@@ -93,7 +93,7 @@ export default function HomePage() {
             </div>
             <div className="max-w-2xl space-y-4">
               <p>I am a student in the Master of Information Technology program at Universitas Gadjah Mada and an AWS Certified Solutions Architect – Associate.</p>
-              <p>TraceEval Studio is my portfolio project about AI agents in production: how to stop them in time, how to see what they did, and how to measure whether a change made them better. It is built in four phases. Three are live: you can run a team, answer its high-risk calls, and go back to any step of a run to see where another answer or instruction would have led. Running the evaluations comes next.</p>
+              <p>TraceEval Studio is my portfolio project about AI agents in production: how to stop them in time, how to see what they did, and how to measure whether a change made them better. You can run a team and answer its high-risk calls, go back to any step to see where another instruction would have led, score two versions of a prompt on the same cases, and attack your own team with hidden instructions.</p>
               <div className="flex flex-wrap gap-3 pt-1">
                 <Button asChild><a href={AUTHOR.portfolio} target="_blank" rel="me noopener noreferrer">See my portfolio</a></Button>
                 <Button asChild variant="outline"><a href={AUTHOR.linkedin} target="_blank" rel="me noopener noreferrer">LinkedIn</a></Button>

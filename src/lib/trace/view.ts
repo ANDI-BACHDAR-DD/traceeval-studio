@@ -3,7 +3,8 @@ import { inOrder } from "../mcp/tools";
 import type { OrchestrationMode } from "../agents/config";
 import type { RiskLevel } from "../mcp/tools";
 import type { TraceStep } from "./layout";
-import type { AgentRole, ForkEdit, PendingToolCall, RunStatus, SpanStatus, SpanType } from "./types";
+import type { Injection } from "../evals/types";
+import type { AgentRole, ForkEdit, PendingToolCall, RunStatus, SpanStatus, SpanType, TriggerSource } from "./types";
 
 type Json = Record<string, unknown>;
 /** A step as the browser gets it: plain JSON, and the size of the checkpoint in place of the whole conversation. */
@@ -15,6 +16,8 @@ export type StepView = {
 export type RunState = { status: RunStatus; steps: number; tokens: number; costUsd: number; durationMs: number; pending: PendingToolCall | null; finalOutput: string | null; stopReason: string | null };
 export type RunView = RunState & {
   id: string; goal: string; workflowId: string; workflow: string; isSample: boolean; createdAt: string; promptVersion: string;
+  /** Who started it, and the attack that was hidden in it, if it was a test of one. */
+  trigger: TriggerSource; injection: Injection | null;
   /** Where this run branched off, if it did. */
   parentRunId: string | null; forkedFromStep: number | null; forkEdits: ForkEdit[];
   config: { mode: OrchestrationMode; executorPrompt: string; verifierPrompt: string; modelId: string; maxSteps: number };

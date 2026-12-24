@@ -90,7 +90,7 @@ describe("a person's answer", () => {
     const { trace } = await view(id);
     expect(trace[5]).toMatchObject({ status: "SUCCESS", inputPayload: { args: { amount_usd: 120 } }, outputPayload: { decision: "EDIT_ARGS", args: { amount_usd: 60 } } });
     expect(trace[6]!.inputPayload).toMatchObject({ amount_usd: 60 });
-    expect(model.asked[3]!.prompt).toContain("A person changed the arguments");
+    expect(model.asked[3]!.prompt).toContain("[Decision] issue_order_refund was approved with other arguments");
   });
 
   test("with a no goes back as a reason, and nothing is paid", async () => {

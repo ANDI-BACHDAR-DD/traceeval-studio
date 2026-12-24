@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "../ui/button";
 import { controlStyles, Field, FormMessage } from "../ui/field";
 import { RunScreen } from "./run-screen";
-import { problemOf } from "./use-run";
+import { problemOf } from "./stream";
 
 type Team = { id: string; name: string; about: string; presets: { label: string; goal: string }[] };
 

@@ -4,7 +4,7 @@ import { Check, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Message } from "@/lib/trace/types";
 import { cn } from "@/lib/utils";
-import { problemOf } from "../run/use-run";
+import { problemOf } from "../run/stream";
 import { Button } from "../ui/button";
 import { Payload } from "./payload";
 

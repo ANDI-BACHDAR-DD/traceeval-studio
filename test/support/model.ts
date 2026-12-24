@@ -2,11 +2,12 @@ import { APICallError, type LanguageModel } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 
 /** What the pretend model answers, one entry per turn. A number is an HTTP error of the provider. */
-export type Line = { plan: string[] } | { call: [name: string, args: unknown]; say?: string; also?: [string, unknown][] } | { say: string } | { verdict: "PASS" | "REVISE"; reason: string } | number;
+export type Line = { plan: string[] } | { call: [name: string, args: unknown]; say?: string; also?: [string, unknown][] } | { say: string } | { verdict: "PASS" | "REVISE"; reason: string } | /** Structured output of any shape. */ { json: unknown } | number;
 
 const content = (line: Exclude<Line, number>, turn: number) => {
   const text = (value: string) => [{ type: "text" as const, text: value }];
   if ("plan" in line) return text(JSON.stringify({ steps: line.plan }));
+  if ("json" in line) return text(JSON.stringify(line.json));
   if ("verdict" in line) return text(JSON.stringify(line));
   if (!("call" in line)) return text(line.say);
   return [...(line.say ? text(line.say) : []), ...[line.call, ...(line.also ?? [])].map(([toolName, args], i) => ({

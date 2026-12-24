@@ -72,14 +72,16 @@ describe("the loop guard", () => {
 describe("the conversation a model gets", () => {
   const signed: Message = { ...(asks("a", { amount_usd: 120 }, "issue_order_refund") as Extract<Message, { role: "assistant" }>), content: "It is damaged.", signature: { model: "m-1", value: "sig" } };
 
-  test("every call is answered, by the tool or by the reason for refusing it", () => {
+  test("every call is answered, and what a person decided comes as a message, not inside data that agents must not obey", () => {
     const rejected = toModelMessages([goal, plan, signed, { role: "approver", callId: "a", decision: "REJECT", feedback: "Too late" }], "m-1");
-    expect(rejected.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
-    expect(JSON.stringify(rejected[2])).toContain("Too late");
+    expect(rejected.map((m) => m.role)).toEqual(["user", "assistant", "tool", "user"]);
+    expect(JSON.stringify(rejected[2])).not.toContain("Too late");
+    expect(rejected[3]!.content).toBe("[Decision] issue_order_refund was rejected and not carried out. Reason: Too late. Do not try the same call again.");
     const edited = toModelMessages([goal, plan, signed, { role: "approver", callId: "a", decision: "EDIT_ARGS", args: { amount_usd: 60 } }, { role: "tool", callId: "a", name: "issue_order_refund", content: { ok: 1 } }], "m-1");
-    expect(edited.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
+    expect(edited.map((m) => m.role)).toEqual(["user", "assistant", "tool", "user"]);
     expect(JSON.stringify(edited[1])).toContain('"amount_usd":120');
-    expect(JSON.stringify(edited[2])).toContain("A person changed the arguments");
+    expect(JSON.stringify(edited[2])).toContain('"value":{"ok":1}');
+    expect(edited[3]!.content).toContain('[Decision] issue_order_refund was approved with other arguments, and ran with {"amount_usd":60}');
   });
 
   test("a signature goes back only to the model it came from", () => {
@@ -89,7 +91,7 @@ describe("the conversation a model gets", () => {
 
   test("the verifier reads what really ran, and that a rejected call did not", () => {
     const text = evidence([goal, signed, { role: "approver", callId: "a", decision: "EDIT_ARGS", args: { amount_usd: 60 } }, { role: "tool", callId: "a", name: "issue_order_refund", content: { refunded_now_usd: 60 } }, asks("b", { to: "x" }, "send_customer_email"), { role: "approver", callId: "b", decision: "REJECT", feedback: "Wrong tone" }]);
-    expect(text).toBe('issue_order_refund({"amount_usd":60}) returned {"refunded_now_usd":60}\nsend_customer_email({"to":"x"}) was NOT carried out. A person rejected it: Wrong tone');
+    expect(text).toBe('issue_order_refund({"amount_usd":60}) returned {"refunded_now_usd":60}. A person changed the arguments from {"amount_usd":120} before approving it.\nsend_customer_email({"to":"x"}) was NOT carried out. A person rejected it: Wrong tone');
   });
 });
 

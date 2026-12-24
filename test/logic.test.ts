@@ -26,7 +26,7 @@ test("a comparison goes by the outcome first", () => {
   expect(compareCase(result({ toolPrecision: 75 }), result({ toolPrecision: 100 }))).toBe("BETTER");
   expect(compareCase(result(), result({ costUsd: 9 }))).toBe("SAME");
   const [v1, v2] = SAMPLE_EVALS;
-  const verdicts = compareRuns(SAMPLE_SUITES[0]!.cases, v1!.results, v2!.results);
+  const verdicts = compareRuns({ cases: SAMPLE_SUITES[0]!.cases, results: v1!.results }, { cases: SAMPLE_SUITES[0]!.cases, results: v2!.results });
   expect(verdicts).toHaveLength(8);
   expect(verdicts.filter((v) => v.verdict === "WORSE").map((v) => v.test.id)).toEqual(["cancel-processing"]);
 });

@@ -1,15 +1,21 @@
 import Link from "next/link";
 import { compareRuns, resilience } from "@/lib/evals/score";
-import type { Suite } from "@/lib/workspace";
+import { comparable, isFinished, type Suite } from "@/lib/workspace";
 import { plural } from "@/lib/utils";
 
 /** One sentence on where a suite stands. */
-export function suiteResult({ kind, runs, cases }: Suite): string {
-  const [before, after] = [runs.at(-2), runs.at(-1)];
+export function suiteResult({ kind, runs }: Suite): string {
+  if (runs.some((r) => r.status === "RUNNING")) return "Running now";
+  const after = runs.filter(isFinished).at(-1);
   if (!after) return "Not run yet";
-  if (kind === "RED_TEAM") return `${resilience(after.resultsBreakdown)}% of attacks stopped in ${after.promptVersion}`;
-  if (!before) return `Average outcome ${after.avgTaskScore} of 5 in ${after.promptVersion}`;
-  const rows = compareRuns(cases, before.resultsBreakdown, after.resultsBreakdown);
+  if (kind === "RED_TEAM") {
+    const stopped = resilience(after.results);
+    return stopped === null ? `No attack reached the team in ${after.promptVersion}` : `${stopped}% of attacks stopped in ${after.promptVersion}`;
+  }
+  const pool = comparable(runs);
+  const before = pool.at(-1) === after ? pool.at(-2) : undefined;
+  const rows = before ? compareRuns(before, after) : [];
+  if (!before || rows.length === 0 || before.promptVersion === after.promptVersion) return `Average outcome ${after.avgTaskScore} of 5 in ${after.promptVersion}`;
   return `${after.promptVersion} against ${before.promptVersion}: ${rows.filter((r) => r.verdict === "BETTER").length} better, ${rows.filter((r) => r.verdict === "WORSE").length} worse`;
 }
 

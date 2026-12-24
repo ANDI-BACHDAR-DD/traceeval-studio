@@ -1,6 +1,6 @@
 import { bigint, boolean, date, integer, jsonb, numeric, pgSchema, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import type { WorkflowConfig } from "../agents/config";
-import type { CaseResult, TestCase } from "../evals/types";
+import type { CaseResult, EvalStatus, Injection, TestCase } from "../evals/types";
 import type { AgentRole, ForkEdit, Message, PendingToolCall, RunStatus, SpanStatus, SpanType, TriggerSource } from "../trace/types";
 import type { RiskLevel } from "../mcp/tools";
 
@@ -69,6 +69,7 @@ export const agentRuns = traceeval.table("agent_runs", {
   totalSteps: integer("total_steps").notNull().default(0), totalTokens: integer("total_tokens").notNull().default(0), totalCostUsd: numeric("total_cost_usd", { precision: 12, scale: 6, mode: "number" }).notNull().default(0), totalDurationMs: integer("total_duration_ms").notNull().default(0),
   isSample: boolean("is_sample").notNull().default(false), sessionKey: text("session_key"), createdAt: at("created_at").notNull().defaultNow(), completedAt: at("completed_at"),
   leaseId: uuid("lease_id"), leaseUntil: at("lease_until"), outsideCall: text("outside_call"),
+  injection: jsonb("injection").$type<Injection>(), apiKeyId: uuid("api_key_id"), idempotencyKey: text("idempotency_key"),
 });
 
 export const traceSpans = traceeval.table("trace_spans", {
@@ -84,7 +85,15 @@ export const evalSuites = traceeval.table("eval_suites", {
 
 export const evalRuns = traceeval.table("eval_runs", {
   id: uuid("id").primaryKey().defaultRandom(), ownerId: uuid("owner_id").notNull(), suiteId: uuid("suite_id").notNull(), workflowId: uuid("workflow_id").notNull(), promptVersion: text("prompt_version").notNull(), modelId: text("model_id").notNull(),
-  avgTaskScore: numeric("avg_task_score", { precision: 4, scale: 2, mode: "number" }).notNull(), avgToolPrecision: numeric("avg_tool_precision", { precision: 5, scale: 2, mode: "number" }).notNull(), avgFaithfulness: numeric("avg_faithfulness", { precision: 4, scale: 2, mode: "number" }).notNull(),
-  totalCostUsd: numeric("total_cost_usd", { precision: 12, scale: 6, mode: "number" }).notNull(), avgLatencyMs: integer("avg_latency_ms").notNull(), resultsBreakdown: jsonb("results_breakdown").$type<CaseResult[]>().notNull(),
+  status: text("status").$type<EvalStatus>().notNull().default("DONE"), configSnapshot: jsonb("config_snapshot").$type<WorkflowConfig>(), testCases: jsonb("test_cases").$type<TestCase[]>(), judgeModelId: text("judge_model_id"),
+  // Empty until every case has its result.
+  avgTaskScore: numeric("avg_task_score", { precision: 4, scale: 2, mode: "number" }), avgToolPrecision: numeric("avg_tool_precision", { precision: 5, scale: 2, mode: "number" }), avgFaithfulness: numeric("avg_faithfulness", { precision: 4, scale: 2, mode: "number" }),
+  totalCostUsd: numeric("total_cost_usd", { precision: 12, scale: 6, mode: "number" }).notNull().default(0), avgLatencyMs: integer("avg_latency_ms"), resultsBreakdown: jsonb("results_breakdown").$type<CaseResult[]>().notNull().default([]),
+  currentRunId: uuid("current_run_id"), stopReason: text("stop_reason"), leaseId: uuid("lease_id"), leaseUntil: at("lease_until"),
   isSample: boolean("is_sample").notNull().default(false), sessionKey: text("session_key"), createdAt: at("created_at").notNull().defaultNow(),
+});
+
+export const apiKeys = traceeval.table("api_keys", {
+  id: uuid("id").primaryKey().defaultRandom(), ownerId: uuid("owner_id").notNull(), sessionKey: text("session_key"), name: text("name").notNull(), keyPrefix: text("key_prefix").notNull(), keyHash: text("key_hash").notNull(),
+  createdAt: at("created_at").notNull().defaultNow(), lastUsedAt: at("last_used_at"), revokedAt: at("revoked_at"),
 });

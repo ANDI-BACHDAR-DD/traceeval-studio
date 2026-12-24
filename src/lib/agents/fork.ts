@@ -66,7 +66,7 @@ export async function forkRun(actor: Actor, runId: string, input: ForkInput): Pr
     await rewindSandbox(tx, { from: run.sandboxId, to: sandboxId, runId, step: input.step });
     const sum = (key: "tokensIn" | "tokensOut" | "costUsd" | "durationMs", of = kept) => of.reduce((n, s) => n + s[key], 0);
     await tx.insert(agentRuns).values({
-      id, ownerId: run.ownerId, sessionKey: sessionOf(actor), workflowId: run.workflowId, sandboxId, parentRunId: run.id, forkedFromStep: input.step, forkEdits: edits, triggerSource: "PLAYGROUND", goalPrompt: run.goalPrompt,
+      id, ownerId: run.ownerId, sessionKey: sessionOf(actor), workflowId: run.workflowId, sandboxId, parentRunId: run.id, forkedFromStep: input.step, forkEdits: edits, triggerSource: "PLAYGROUND", goalPrompt: run.goalPrompt, injection: run.injection,
       status: pending ? "AWAITING_APPROVAL" : "RUNNING", pendingToolCall: pending, configSnapshot: config, messagesSnapshot: messages,
       totalSteps: turns, totalTokens: sum("tokensIn") + sum("tokensOut"), totalCostUsd: Math.round(sum("costUsd") * 1e6) / 1e6, totalDurationMs: sum("durationMs", kept.filter((s) => s.agentRole !== "HUMAN_APPROVAL")),
     });

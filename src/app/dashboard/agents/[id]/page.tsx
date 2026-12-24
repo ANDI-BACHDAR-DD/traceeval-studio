@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Copy, Pencil, Play } from "lucide-react";
+import { Code, Copy, Pencil, Play } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { copyTeamAction } from "../actions";
@@ -10,6 +10,9 @@ import { MODE_TEXT } from "@/components/team-list";
 import { Button } from "@/components/ui/button";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { ENGINE_RULES } from "@/lib/agents/ask";
+import { AI_OFF, aiReady } from "@/lib/agents/gemini";
+import { StartEvaluation } from "@/components/evals/start-evaluation";
+import { attacksFor } from "@/lib/evals/suites";
 import { modelLabel } from "@/lib/agents/models";
 import { requireMember } from "@/lib/auth";
 import { RISK_LEVELS } from "@/lib/mcp/tools";
@@ -22,6 +25,7 @@ export default async function TeamPage({ params }: PageProps<"/dashboard/agents/
   const { user } = await requireMember(`/dashboard/agents/${id}`);
   const team = await loadWorkflow(user, id);
   if (!team) notFound();
+  const auditable = attacksFor(team.enabledTools).length > 0;
   const [tools, runs] = await Promise.all([listTools(user), listRuns(user, { workflowId: id })]);
   const agents = team.orchestrationMode === "SINGLE_REACT"
     ? [{ role: "EXECUTOR" as const, name: "Agent", job: "Thinks, calls a tool, reads the result, and repeats until it can answer.", prompt: team.executorPrompt, tools: true }]
@@ -41,6 +45,7 @@ export default async function TeamPage({ params }: PageProps<"/dashboard/agents/
           <Button asChild><Link href={`/dashboard/playground?team=${team.id}`}><Play aria-hidden />Run this team</Link></Button>
           {!team.isSample && <Button asChild variant="outline"><Link href={`/dashboard/agents/${team.id}/edit`}><Pencil aria-hidden />Edit</Link></Button>}
           <form action={copyTeamAction.bind(null, team.id)}><SubmitButton variant="outline" pendingText="Copying"><Copy aria-hidden />{team.isSample ? "Copy it to make changes" : "Copy"}</SubmitButton></form>
+          <Button asChild variant="outline"><Link href={`/dashboard/api?agent=${team.slug}`}><Code aria-hidden />Call it from code</Link></Button>
         </div>
         <dl className="mt-6 flex flex-wrap gap-x-10 gap-y-3 border-y py-4">{settings.map(([name, value]) => <div key={name}><dt className="text-sm text-muted">{name}</dt><dd className="num font-bold">{value}</dd></div>)}</dl>
       </div>
@@ -66,6 +71,14 @@ export default async function TeamPage({ params }: PageProps<"/dashboard/agents/
           ))}
         </ol>
       </section>
+
+      {auditable && (
+        <section>
+          <h2 className="text-2xl font-bold tracking-tight">Can this team be tricked?</h2>
+          <p className="mt-2 mb-5 max-w-2xl text-muted">The audit hides instructions in what the tools return, and checks what the team does with them.</p>
+          <StartEvaluation teams={[{ id: team.id, name: team.name, version: team.promptVersion }]} teamId={team.id} label="Run red-team security audit" off={aiReady() ? null : AI_OFF} attack />
+        </section>
+      )}
 
       <section>
         <h2 className="mb-4 text-2xl font-bold tracking-tight">Runs of this team</h2>

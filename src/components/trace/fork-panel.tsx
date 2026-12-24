@@ -7,7 +7,7 @@ import { MODELS } from "@/lib/agents/models";
 import { forkPoint } from "@/lib/trace/fork";
 import type { RunView } from "@/lib/trace/view";
 import { cn } from "@/lib/utils";
-import { problemOf } from "../run/use-run";
+import { problemOf } from "../run/stream";
 import { Button } from "../ui/button";
 import { controlStyles, Field, FormMessage, Input } from "../ui/field";
 

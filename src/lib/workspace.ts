@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
-import { asUser, type Actor } from "./db/client";
-import { agentRuns, agentWorkflows, evalRuns, evalSuites, mcpTools, sandboxChanges, sandboxCustomers, sandboxes, sandboxIssues, sandboxMessages, sandboxOrders, sandboxPullRequests, traceSpans } from "./db/schema";
+import { and, asc, desc, eq, getTableColumns, inArray, notInArray, or, sql } from "drizzle-orm";
+import { asUser, type Actor, type Tx } from "./db/client";
+import { agentRuns, agentWorkflows, apiKeys, evalRuns, evalSuites, mcpTools, sandboxChanges, sandboxCustomers, sandboxes, sandboxIssues, sandboxMessages, sandboxOrders, sandboxPullRequests, traceSpans } from "./db/schema";
 import { inOrder } from "./mcp/tools";
+import type { EvalStatus, TestCase } from "./evals/types";
 import type { Message } from "./trace/types";
 import { toStep, type Relative, type RunView } from "./trace/view";
 
@@ -15,10 +16,12 @@ const runColumns = {
 };
 const stepColumns = { runId: traceSpans.runId, stepIndex: traceSpans.stepIndex, parentStep: traceSpans.parentStep, agentRole: traceSpans.agentRole, spanType: traceSpans.spanType, toolName: traceSpans.toolName, status: traceSpans.status, durationMs: traceSpans.durationMs };
 
-export const listRuns = (actor: Actor, { workflowId, limit = 50 }: { workflowId?: string; limit?: number } = {}) =>
+/** Runs of evaluations come in tens, so they have a list of their own. */
+const MEASURED = ["EVAL_SUITE", "RED_TEAM"] as const;
+export const listRuns = (actor: Actor, { workflowId, limit = 50, measured = false }: { workflowId?: string; limit?: number; measured?: boolean } = {}) =>
   asUser(actor, async (tx) => {
     const runs = await tx.select(runColumns).from(agentRuns).innerJoin(agentWorkflows, eq(agentWorkflows.id, agentRuns.workflowId))
-      .where(workflowId ? eq(agentRuns.workflowId, workflowId) : undefined).orderBy(desc(agentRuns.createdAt)).limit(limit);
+      .where(and((measured ? inArray : notInArray)(agentRuns.triggerSource, [...MEASURED]), workflowId ? eq(agentRuns.workflowId, workflowId) : undefined)).orderBy(desc(agentRuns.createdAt)).limit(limit);
     const steps = runs.length ? await tx.select(stepColumns).from(traceSpans).where(inArray(traceSpans.runId, runs.map((r) => r.id))).orderBy(asc(traceSpans.stepIndex)) : [];
     return runs.map((run) => ({ ...run, trace: steps.filter((s) => s.runId === run.id) }));
   });
@@ -26,7 +29,7 @@ export type RunSummary = Awaited<ReturnType<typeof listRuns>>[number];
 
 export const loadRun = (actor: Actor, id: string) =>
   !isId(id) ? Promise.resolve(null) : asUser(actor, async (tx) => {
-    const [run] = await tx.select({ ...runColumns, config: agentRuns.configSnapshot, finalOutput: agentRuns.finalOutput, stopReason: agentRuns.stopReason, busy: sql<boolean>`coalesce(${agentRuns.leaseUntil} > now(), false)` }).from(agentRuns)
+    const [run] = await tx.select({ ...runColumns, config: agentRuns.configSnapshot, finalOutput: agentRuns.finalOutput, stopReason: agentRuns.stopReason, trigger: agentRuns.triggerSource, injection: agentRuns.injection, busy: sql<boolean>`coalesce(${agentRuns.leaseUntil} > now(), false)` }).from(agentRuns)
       .innerJoin(agentWorkflows, eq(agentWorkflows.id, agentRuns.workflowId)).where(eq(agentRuns.id, id));
     if (!run) return null;
     const { messagesCheckpoint, ...columns } = getTableColumns(traceSpans);
@@ -98,12 +101,42 @@ export const loadSandbox = (actor: Actor) =>
   });
 export type Sandbox = NonNullable<Awaited<ReturnType<typeof loadSandbox>>>;
 
+const evalColumns = {
+  id: evalRuns.id, suiteId: evalRuns.suiteId, workflowId: evalRuns.workflowId, workflow: agentWorkflows.name, promptVersion: evalRuns.promptVersion, modelId: evalRuns.modelId, judgeModelId: evalRuns.judgeModelId, status: evalRuns.status, stopReason: evalRuns.stopReason,
+  avgTaskScore: evalRuns.avgTaskScore, avgToolPrecision: evalRuns.avgToolPrecision, avgFaithfulness: evalRuns.avgFaithfulness, totalCostUsd: evalRuns.totalCostUsd, avgLatencyMs: evalRuns.avgLatencyMs,
+  results: evalRuns.resultsBreakdown, cases: sql<TestCase[]>`coalesce(${evalRuns.testCases}, ${evalSuites.testCases})`, currentRunId: evalRuns.currentRunId, isSample: evalRuns.isSample, createdAt: evalRuns.createdAt,
+  suite: evalSuites.name, kind: evalSuites.kind, busy: sql<boolean>`coalesce(${evalRuns.leaseUntil} > now(), false)`,
+};
+const evaluations = (tx: Tx) => tx.select(evalColumns).from(evalRuns).innerJoin(evalSuites, eq(evalSuites.id, evalRuns.suiteId)).innerJoin(agentWorkflows, eq(agentWorkflows.id, evalRuns.workflowId));
+export type Evaluation = Awaited<ReturnType<typeof evaluations>>[number];
+/** With every case scored. The averages exist from then on. */
+export type Finished = Evaluation & { status: "DONE"; avgTaskScore: number; avgToolPrecision: number; avgFaithfulness: number; avgLatencyMs: number };
+export const isFinished = (e: Evaluation): e is Finished => e.status === ("DONE" satisfies EvalStatus);
+
+/** Finished runs that may be compared: measurements with each other, or samples with each other, but never a mix. */
+export function comparable(runs: Evaluation[]): Finished[] {
+  const finished = runs.filter(isFinished);
+  const measured = finished.filter((r) => !r.isSample);
+  return measured.length === 1 || measured.length === 0 ? finished.filter((r) => r.isSample) : measured;
+}
+
 export const listSuites = (actor: Actor) =>
   asUser(actor, async (tx) => {
     const suites = await tx.select({ id: evalSuites.id, kind: evalSuites.kind, name: evalSuites.name, description: evalSuites.description, cases: evalSuites.testCases, workflowId: evalSuites.workflowId, workflow: agentWorkflows.name, isSample: evalSuites.isSample })
       .from(evalSuites).innerJoin(agentWorkflows, eq(agentWorkflows.id, evalSuites.workflowId)).orderBy(asc(evalSuites.createdAt), asc(evalSuites.name));
-    const runs = await tx.select().from(evalRuns).orderBy(asc(evalRuns.createdAt));
+    const runs = await evaluations(tx).orderBy(asc(evalRuns.createdAt));
     return suites.map((suite) => ({ ...suite, runs: runs.filter((r) => r.suiteId === suite.id) }));
   });
 export const loadSuite = async (actor: Actor, id: string) => (isId(id) ? ((await listSuites(actor)).find((s) => s.id === id) ?? null) : null);
 export type Suite = Awaited<ReturnType<typeof listSuites>>[number];
+
+/** An evaluation for the browser: plain JSON. */
+export type EvalView = Omit<Evaluation, "createdAt"> & { createdAt: string };
+export const viewEvaluation = (actor: Actor, id: string): Promise<EvalView | null> =>
+  !isId(id) ? Promise.resolve(null) : asUser(actor, async (tx) => {
+    const [found] = await evaluations(tx).where(eq(evalRuns.id, id));
+    return found ? { ...found, createdAt: found.createdAt.toISOString() } : null;
+  });
+
+export const listKeys = (actor: Actor) =>
+  asUser(actor, (tx) => tx.select({ id: apiKeys.id, name: apiKeys.name, prefix: apiKeys.keyPrefix, createdAt: apiKeys.createdAt, lastUsedAt: apiKeys.lastUsedAt, revokedAt: apiKeys.revokedAt }).from(apiKeys).orderBy(desc(apiKeys.createdAt)));

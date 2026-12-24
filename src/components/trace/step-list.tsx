@@ -30,6 +30,8 @@ function describe(step: StepView): View {
   }
   if (step.status === "SUSPENDED") return { icon: Hand, tone: "bg-hold text-ink", title: `Held before ${step.toolName}`, text: "High-risk tools wait for a person." };
   const waited = `after ${formatMs(step.durationMs)}`;
+  // An evaluation has nobody to ask, so its suite decides. That is not a person, and the trace says so.
+  if (out.by === "EVALUATION") return out.decision === "REJECT" ? { icon: X, tone: "bg-danger text-white", title: "Refused by the test", text: text("feedback") } : { icon: Check, tone: "bg-ok text-white", title: "Approved by the test" };
   if (out.decision === "REJECT") return { icon: X, tone: "bg-danger text-white", title: `A person rejected it ${waited}`, text: text("feedback") };
   if (out.decision === "EDIT_ARGS") return { icon: Pencil, tone: "bg-ok text-white", title: `A person changed the call and approved it ${waited}` };
   return { icon: Check, tone: "bg-ok text-white", title: `A person approved it ${waited}` };

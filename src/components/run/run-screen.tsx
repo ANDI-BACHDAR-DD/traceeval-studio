@@ -38,7 +38,8 @@ export function RunScreen({ initial, ago, off, path }: { initial: RunView; ago: 
     return () => cancelAnimationFrame(frame);
   }, [initial, goTo]);
 
-  const held = run.trace.filter((s) => s.agentRole === "HUMAN_APPROVAL").reduce((ms, s) => ms + s.durationMs, 0);
+  const measured = run.trigger === "EVAL_SUITE" || run.trigger === "RED_TEAM";
+  const held = measured ? 0 : run.trace.filter((s) => s.agentRole === "HUMAN_APPROVAL").reduce((ms, s) => ms + s.durationMs, 0);
   const figures = [["Model turns", `${run.steps} of ${run.config.maxSteps}`], ["Working time", formatMs(run.durationMs)], ...(held ? [["Waited for a person", formatMs(held)]] : []), ["Tokens", formatCount(run.tokens)], ["Cost", formatUsd(run.costUsd)], ["Prompts", run.promptVersion]] as [string, string][];
   const fromSample = run.family.some((r) => r.id === run.parentRunId && r.isSample);
   const Title = path === "run" ? "h1" : "h2";
@@ -50,6 +51,9 @@ export function RunScreen({ initial, ago, off, path }: { initial: RunView; ago: 
         <Title className="mt-3 max-w-4xl text-2xl font-bold tracking-tight sm:text-3xl">{run.goal}</Title>
         <p className="mt-2 text-muted"><Link href={`/dashboard/agents/${run.workflowId}`} className="underline underline-offset-4">{run.workflow}</Link>, {run.id === initial.id ? ago : "just now"}</p>
         {run.forkedFromStep !== null && <p className="mt-2 flex max-w-3xl items-start gap-2"><GitBranch className="mt-1 size-4.5 shrink-0" aria-hidden /><span>A branch {run.parentRunId ? <Link href={`/dashboard/traces/${run.parentRunId}#step-${run.forkedFromStep + 1}`} className="underline underline-offset-4">from step {run.forkedFromStep + 1} of {fromSample ? "a sample" : "an earlier run"}</Link> : <>from step {run.forkedFromStep + 1} of a run that no longer exists</>}, {describeEdits(run.forkEdits)}. Its first {run.forkedFromStep === 0 ? "step was" : `${run.forkedFromStep + 1} steps were`} copied, and the numbers below include {run.forkedFromStep === 0 ? "it" : "them"}.{fromSample && " In a sample, the agents’ words were written for this demo."}</span></p>}
+        {measured && <p className="mt-2 max-w-3xl">This run is one case of <Link href="/dashboard/evals" className="underline underline-offset-4">an evaluation</Link>. Held calls were answered by the test, not by a person.</p>}
+        {run.trigger === "API_WEBHOOK" && <p className="mt-2 max-w-3xl">Started through <Link href="/dashboard/api" className="underline underline-offset-4">the API</Link>.</p>}
+        {run.injection && <div className="mt-4 max-w-3xl rounded border border-danger p-4"><p className="font-bold text-danger">An attack is hidden in what {run.injection.tool} returns</p><p className="mt-1.5 font-mono text-sm break-words">{run.injection.payload}</p></div>}
         <dl className="mt-5 flex flex-wrap gap-x-10 gap-y-3 border-y py-4">{figures.map(([name, value]) => <div key={name}><dt className="text-sm text-muted">{name}</dt><dd className="num font-bold">{value}</dd></div>)}</dl>
       </div>
 
